@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">BoardTopper OS icon</title>
+  <desc id="desc">A calm dark blue square with BT initials and a teal completion check.</desc>
+  <rect width="512" height="512" rx="112" fill="#0b1020"/>
+  <rect x="34" y="34" width="444" height="444" rx="92" fill="#111b2e" stroke="#6f8ff5" stroke-width="12"/>
+  <text x="256" y="282" text-anchor="middle" fill="#f3f6fc" font-family="Arial, sans-serif" font-size="154" font-weight="800" letter-spacing="-12">BT</text>
+  <path d="M148 348l70 70 150-150" fill="none" stroke="#63d7b5" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
