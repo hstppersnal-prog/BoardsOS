@@ -1,12 +1,17 @@
 /* BoardTopper OS offline service worker — no push server or external requests. */
-const CACHE = "boardtopper-os-v1.1.0";
+const CACHE = "boardtopper-os-v1.2.0";
 const CORE = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
   "./manifest.json",
+  "./USER-GUIDE.md",
   "./syllabus.js",
+  "./guide.mp4",
+  "./guide-poster.png",
+  "./guide.vtt",
+  "./guide-narration.md",
   "./icon.svg",
   "./icon-192.png",
   "./apple-touch-icon.png",
@@ -26,6 +31,32 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function rangeResponse(cached, range) {
+  // Support the single byte ranges used by common audio/video players. The
+  // complete MP4 remains in the cache; a partial network response is never
+  // allowed to replace it.
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(range || "").trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  const buffer = await cached.arrayBuffer(), size = buffer.byteLength;
+  let start, end;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isFinite(suffix) || suffix <= 0) return new Response(null, {status:416, headers:{"Content-Range":`bytes */${size}`}});
+    start = Math.max(0, size - suffix); end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || end < start) {
+    return new Response(null, {status:416, headers:{"Content-Range":`bytes */${size}`}});
+  }
+  const headers = new Headers(cached.headers);
+  headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Content-Length", String(end - start + 1));
+  return new Response(buffer.slice(start, end + 1), {status:206, statusText:"Partial Content", headers});
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -44,17 +75,22 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response.ok && response.type === "basic") caches.open(CACHE).then((cache) => cache.put(request, response.clone()));
-          return response;
-        })
-        .catch(() => null);
-      return cached || network.then((response) => response || new Response("Offline asset unavailable", {status: 504, headers: {"Content-Type": "text/plain"}}));
-    })
-  );
+  event.respondWith((async () => {
+    const cached = await caches.match(request) || await caches.match(request.url);
+    if (cached && request.headers.has("range")) {
+      const ranged = await rangeResponse(cached, request.headers.get("range"));
+      if (ranged) return ranged;
+    }
+    const network = fetch(request)
+      .then((response) => {
+        if (response.ok && response.status === 200 && response.type === "basic" && !request.headers.has("range")) {
+          caches.open(CACHE).then((cache) => cache.put(request, response.clone()));
+        }
+        return response;
+      })
+      .catch(() => null);
+    return cached || network.then((response) => response || new Response("Offline asset unavailable", {status:504, headers: {"Content-Type": "text/plain"}}));
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
