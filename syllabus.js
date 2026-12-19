@@ -1,6 +1,7 @@
 /* BoardTopper OS — editable CBSE Class 12 planning seed.
-   Marks follow the supplied blueprint, not an official CBSE chapter-wise notification.
-   Verify chapter inclusion and exercise numbering against the latest rationalised NCERT/CBSE curriculum. */
+   Mathematics and other legacy marks follow the supplied blueprint, not an official CBSE chapter-wise notification.
+   Biology Units VI–X and 70 theory marks follow the official CBSE 2025-26 curriculum; chapter allocations are editable study allocations.
+   Verify chapter inclusion and exercise numbering against the latest rationalised NCERT/CBSE curriculum and school edition. */
 (() => {
   "use strict";
 
@@ -235,6 +236,87 @@
       ["Include non-negativity constraints and define decision variables with units.","Shade only the region satisfying every constraint; an attractive corner outside it is invalid.","Evaluate the objective at all relevant corner points for a bounded feasible region.","State maximum/minimum with variable values and context, and identify unbounded/infeasible cases honestly."],
       "Define variables → objective and constraints → labelled graph/feasible region → corner evaluation → contextual optimum.", "Linear Programming"),
 
+    // BIOLOGY — 70 theory marks. Unit totals follow CBSE 2025-26; per-chapter marks
+    // are editable planning allocations, not an official chapter-wise notification.
+    c("bio-flowers", "Biology", "Sexual Reproduction in Flowering Plants", 5, 1,
+      ["Flower structure and male/female gametophytes", "Pollination types, agencies and outbreeding devices", "Pollen–pistil interaction and double fertilization", "Endosperm, embryo, seed and fruit development", "Apomixis, parthenocarpy, polyembryony and seed dispersal"],
+      [{name:"Double fertilization and its two products",type:"Process"},{name:"Development of the embryo sac",type:"Diagram"},{name:"Pollination agencies and floral adaptations",type:"Recall item"}],
+      {reference:"NCERT Class 12 Biology, Chapter 1",exercises:["In-text questions","End-of-chapter exercise","Labelled diagram practice"]},
+      ["Label flower whorls and identify the site of each event before writing the process.","Distinguish pollination from fertilization; mention the agency and adaptation where asked.","Double fertilization produces the diploid zygote and triploid primary endosperm nucleus; do not interchange them.","Keep apomixis, parthenocarpy and polyembryony distinct and define each term precisely."],
+      "Labelled flower → gametophyte development → pollination → pollen–pistil events → double fertilization → seed/fruit formation.", "Unit VI · Reproduction · 16 marks"),
+    c("bio-human-repro", "Biology", "Human Reproduction", 6, 1,
+      ["Male and female reproductive systems", "Testis/ovary anatomy and gametogenesis", "Menstrual cycle and hormonal regulation", "Fertilisation, cleavage, blastocyst and implantation", "Pregnancy, placenta, parturition and lactation"],
+      [{name:"Spermatogenesis versus oogenesis",type:"Comparison"},{name:"Menstrual-cycle hormone sequence",type:"Process"},{name:"Placenta structure and functions",type:"Diagram"}],
+      {reference:"NCERT Class 12 Biology, Chapter 2",exercises:["In-text questions","End-of-chapter exercise","Labelled system diagrams"]},
+      ["Name the exact organ and site: gamete formation, fertilisation and implantation are not interchangeable.","Compare spermatogenesis and oogenesis by location, timing and products rather than memorising isolated facts.","Link each menstrual hormone to its source, target and role in the correct phase.","Use elementary-language precision for placenta, parturition and lactation; do not add unsupported detail."],
+      "Label system → gametogenesis → hormonal cycle → fertilisation/implantation → pregnancy and birth events.", "Unit VI · Reproduction · 16 marks"),
+    c("bio-repro-health", "Biology", "Reproductive Health", 5, 1,
+      ["Reproductive health and STD prevention", "Birth-control need, methods and contraception", "Medical termination of pregnancy and amniocentesis", "Infertility and assisted reproductive technologies", "Responsible, precise health terminology"],
+      [{name:"Contraceptive methods and their categories",type:"Classification"},{name:"IVF, ZIFT and GIFT distinctions",type:"Comparison"},{name:"STD prevention and reproductive-health measures",type:"Recall item"}],
+      {reference:"NCERT Class 12 Biology, Chapter 3",exercises:["In-text questions","End-of-chapter exercise","Term-definition practice"]},
+      ["Define every abbreviation and use respectful, non-judgemental health language.","Compare contraceptive methods by category, action and limitation instead of claiming one is universally best.","Verify current legal/medical conditions for MTP and amniocentesis with authoritative current guidance.","Distinguish IVF, ZIFT and GIFT by where fertilization and transfer occur."],
+      "Define the issue → state need/prevention → classify method or technology → give one precise limitation or precaution.", "Unit VI · Reproduction · 16 marks"),
+    c("bio-inheritance", "Biology", "Principles of Inheritance and Variation", 7, 1,
+      ["Mendelian inheritance and laws", "Incomplete dominance, co-dominance, multiple alleles and pleiotropy", "Blood groups and elementary polygenic inheritance", "Chromosome theory, sex determination, linkage and crossing over", "Sex-linked, Mendelian and chromosomal disorders"],
+      [{name:"Monohybrid and dihybrid ratios with conditions",type:"Derivation"},{name:"Pedigree analysis and genotype prediction",type:"Problem solving"},{name:"Linkage and crossing-over concepts",type:"Concept"}],
+      {reference:"NCERT Class 12 Biology, Chapter 4",exercises:["In-text questions","End-of-chapter exercise","Genetics problems and pedigree charts"]},
+      ["Write parental genotypes, gametes and offspring ratios in an ordered cross; ratios depend on the stated conditions.","Distinguish genotype from phenotype and incomplete dominance from co-dominance.","Trace sex-linked alleles through each generation instead of assigning them without evidence.","Separate Mendelian disorders from chromosomal disorders and name the chromosome/condition accurately."],
+      "Define alleles → parental cross → gametes → Punnett/pedigree logic → genotype and phenotype ratio with conditions.", "Unit VII · Genetics and Evolution · 20 marks"),
+    c("bio-molecular", "Biology", "Molecular Basis of Inheritance", 7, 1,
+      ["DNA as genetic material and DNA/RNA structure", "DNA packaging and replication", "Transcription, genetic code and translation", "Central dogma and lac-operon regulation", "Genome projects and DNA fingerprinting"],
+      [{name:"Central dogma with enzyme/location labels",type:"Process"},{name:"DNA replication machinery and direction",type:"Derivation"},{name:"Lac operon in switched and induced states",type:"Diagram"}],
+      {reference:"NCERT Class 12 Biology, Chapter 5",exercises:["In-text questions","End-of-chapter exercise","Process diagrams and terminology"]},
+      ["Maintain 5' → 3' direction and distinguish template, coding, codon and anticodon correctly.","Name the enzyme and step instead of writing a generic replication or transcription statement.","Explain lac-operon regulation in both absence and presence of lactose with precise molecular logic.","Do not confuse genome, gene, codon, chromosome and DNA fingerprinting terminology."],
+      "Identify molecule/location → enzyme and direction → transcription/translation sequence → regulation or application.", "Unit VII · Genetics and Evolution · 20 marks"),
+    c("bio-evolution", "Biology", "Evolution", 6, 1,
+      ["Origin of life and evidences for evolution", "Darwin and the modern synthetic theory", "Variation, natural selection and its types", "Gene flow, genetic drift and Hardy–Weinberg principle", "Adaptive radiation and human evolution"],
+      [{name:"Hardy–Weinberg allele and genotype frequencies",type:"Formula"},{name:"Homologous versus analogous evidence",type:"Comparison"},{name:"Natural selection versus genetic drift",type:"Concept"}],
+      {reference:"NCERT Class 12 Biology, Chapter 6",exercises:["In-text questions","End-of-chapter exercise","Evidence and frequency problems"]},
+      ["Evolution is not purposeful; avoid teleological wording such as organisms trying to evolve a feature.","Match each evidence to the correct conclusion and distinguish homologous from analogous structures.","State every Hardy–Weinberg condition and distinguish allele frequency from genotype frequency.","Compare selection, gene flow and drift by mechanism and population consequence."],
+      "State evidence/mechanism → define variables → apply selection/drift or Hardy–Weinberg relation → interpret the population result.", "Unit VII · Genetics and Evolution · 20 marks"),
+    c("bio-health-diseases", "Biology", "Human Health and Diseases", 6, 2,
+      ["Pathogens, parasites and common human diseases", "Malaria, dengue, typhoid, pneumonia and other examples", "Basic immunology, vaccines and disease prevention", "Cancer, HIV and AIDS", "Adolescence, drug and alcohol abuse"],
+      [{name:"Pathogen–disease–prevention matching",type:"Recall item"},{name:"Innate versus acquired immunity",type:"Comparison"},{name:"Malaria parasite life-cycle stages",type:"Process"}],
+      {reference:"NCERT Class 12 Biology, Chapter 7",exercises:["In-text questions","End-of-chapter exercise","Disease and immunity tables"]},
+      ["Match pathogen, vector, target site, symptoms and prevention without mixing similar diseases.","Distinguish innate from acquired immunity and active from passive immunization where required.","Use accurate, non-stigmatising language for HIV/AIDS, cancer and substance abuse.","For a life cycle, label organism, host, site and stage rather than drawing an unlabelled cycle."],
+      "Identify pathogen/condition → host or target → immune response/symptoms → precise prevention or control measure.", "Unit VIII · Biology and Human Welfare · 12 marks"),
+    c("bio-microbes", "Biology", "Microbes in Human Welfare", 6, 2,
+      ["Microbes in food processing and household products", "Industrial production, sewage treatment and energy generation", "Microbes as biocontrol agents and biofertilizers", "Antibiotic production and judicious use", "Organism–product–application relationships"],
+      [{name:"Microbe–product–use examples",type:"Recall item"},{name:"Sewage-treatment stages and microbial role",type:"Process"},{name:"Biocontrol versus biofertilizer",type:"Comparison"}],
+      {reference:"NCERT Class 12 Biology, Chapter 8",exercises:["In-text questions","End-of-chapter exercise","Application tables"]},
+      ["Write the microorganism, product and application together; a product name alone earns incomplete recall.","Separate primary from secondary sewage treatment and state the microbial role correctly.","Distinguish biocontrol agents from biofertilizers by mechanism and example.","Antibiotics act on susceptible bacteria, not viruses; emphasize judicious use and resistance."],
+      "Name microbe → product/process → human application → one limitation, precaution or environmental benefit.", "Unit VIII · Biology and Human Welfare · 12 marks"),
+    c("bio-biotech-principles", "Biology", "Biotechnology – Principles and Processes", 6, 2,
+      ["Genetic engineering and recombinant DNA technology", "Restriction enzymes, vectors, hosts and DNA ligase", "PCR and gel electrophoresis", "Cloning, selection and recombinant identification", "Downstream processing and product recovery"],
+      [{name:"Recombinant DNA construction flowchart",type:"Process"},{name:"PCR stages and purpose",type:"Process"},{name:"Cloning vector features",type:"Diagram"}],
+      {reference:"NCERT Class 12 Biology, Chapter 9",exercises:["In-text questions","End-of-chapter exercise","Biotechnology flowcharts"]},
+      ["Name the enzyme, vector feature or host step responsible for each stage; do not compress the whole process into ‘gene cutting’.","Keep restriction digestion, ligation, transformation, selection and expression in a logical order.","State PCR purposes and stage order accurately; verify numerical conditions against the prescribed NCERT text.","Distinguish gel separation, recombinant selection and downstream purification."],
+      "Isolate DNA → cut/join with enzymes → vector/host → selection and expression → downstream product recovery.", "Unit IX · Biotechnology and its Applications · 12 marks"),
+    c("bio-biotech-apps", "Biology", "Biotechnology and its Applications", 6, 2,
+      ["Human insulin and vaccine production", "Stem-cell technology and gene therapy", "Genetically modified organisms and Bt crops", "Transgenic animals", "Biosafety, biopiracy and patents"],
+      [{name:"Recombinant human insulin production",type:"Process"},{name:"Bt crop mechanism and cry proteins",type:"Concept"},{name:"Gene therapy versus stem-cell technology",type:"Comparison"}],
+      {reference:"NCERT Class 12 Biology, Chapter 10",exercises:["In-text questions","End-of-chapter exercise","Application and ethics questions"]},
+      ["Separate the biotechnology process from its health or agricultural application.","For Bt crops, name the relevant cry protein/gene context and intended pest rather than making a blanket safety claim.","Distinguish gene therapy from stem-cell technology by objective and method.","Define biosafety, biopiracy and patent terminology precisely and present ethical issues with evidence."],
+      "Name application → biological mechanism → intended benefit → one risk, ethical issue or biosafety precaution.", "Unit IX · Biotechnology and its Applications · 12 marks"),
+    c("bio-organisms", "Biology", "Organisms and Populations", 3, 2,
+      ["Population attributes and age distribution", "Population growth, birth rate and death rate", "Mutualism, competition, predation and parasitism", "Population interactions and examples", "Organism responses and adaptations"],
+      [{name:"Population growth attributes and calculations",type:"Problem solving"},{name:"Interaction types with examples",type:"Classification"},{name:"Adaptations and their adaptive value",type:"Concept"}],
+      {reference:"NCERT Class 12 Biology, Chapter 11",exercises:["In-text questions","End-of-chapter exercise","Population and interaction problems"]},
+      ["Define population attributes before substituting values; state units and time period in growth calculations.","Classify interactions by benefit/harm to each species and supply a valid example.","Do not confuse predation with parasitism or competition with mutualism.","Link each adaptation to the environmental challenge and its adaptive value."],
+      "Define population/variables → calculate or classify interaction → give example → explain ecological consequence.", "Unit X · Ecology and Environment · 10 marks"),
+    c("bio-ecosystem", "Biology", "Ecosystem", 4, 2,
+      ["Ecosystem components, patterns and food webs", "Productivity and decomposition", "Energy flow and trophic levels", "Pyramids of number, biomass and energy", "Ecosystem services and structural interpretation"],
+      [{name:"Energy flow and trophic-level transfer",type:"Process"},{name:"Ecological pyramid identification",type:"Diagram"},{name:"Productivity and decomposition distinctions",type:"Comparison"}],
+      {reference:"NCERT Class 12 Biology, Chapter 12",exercises:["In-text questions","End-of-chapter exercise","Ecosystem diagrams and problems"]},
+      ["Label producers, consumers, decomposers and trophic levels before interpreting energy flow.","Do not use one pyramid shape for every ecosystem; identify the ecosystem and pyramid type.","Distinguish gross/net productivity and the roles of producers and decomposers.","Energy flow is directional; avoid writing that energy cycles like nutrients."],
+      "Label ecosystem components → trophic pathway → productivity/energy relation → pyramid or ecological interpretation.", "Unit X · Ecology and Environment · 10 marks"),
+    c("bio-biodiversity", "Biology", "Biodiversity and its Conservation", 3, 2,
+      ["Biodiversity concept, patterns and importance", "Biodiversity loss, endangered organisms and extinction", "Hotspots, Red Data Book and conservation needs", "Sacred groves, biosphere reserves, national parks and sanctuaries", "Ramsar sites and in-situ/ex-situ conservation"],
+      [{name:"Biodiversity patterns and species–area relation",type:"Concept"},{name:"In-situ versus ex-situ conservation",type:"Comparison"},{name:"Protected-area and Ramsar-site examples",type:"Recall item"}],
+      {reference:"NCERT Class 12 Biology, Chapter 13",exercises:["In-text questions","End-of-chapter exercise","Conservation terminology and examples"]},
+      ["Distinguish genetic, species and ecosystem diversity and use endangered/extinct terminology precisely.","Classify each example as in-situ or ex-situ and justify the classification.","Do not treat national park, sanctuary, biosphere reserve and Ramsar site as interchangeable labels.","Link biodiversity loss to a cause and a specific conservation response rather than generic slogans."],
+      "Define diversity/term → identify pattern, threat or site → classify conservation method → justify with an example.", "Unit X · Ecology and Environment · 10 marks"),
+
     // ENGLISH CORE — 80 marks. Lesson inclusion must be checked against the student's prescribed edition.
     c("eng-reading", "English Core", "Reading Comprehension", 22, 1,
       ["Factual passage and inference", "Literary passage and vocabulary in context", "Note-making and summary", "Evidence-based short answers"],
@@ -300,6 +382,7 @@
     "Physics": ["phy-ray","phy-current","phy-moving","phy-magnetism","phy-devices","phy-charges","phy-potential"],
     "Chemistry": ["chem-electro","chem-dblock","chem-coordination","chem-carbonyl","chem-biomolecules"],
     "Mathematics": ["math-matrices","math-determinants","math-vectors","math-3d","math-probability","math-continuity","math-aod","math-integrals","math-area","math-de"],
+    "Biology": ["bio-flowers","bio-human-repro","bio-repro-health","bio-inheritance","bio-molecular","bio-evolution","bio-health-diseases","bio-microbes","bio-biotech-principles","bio-biotech-apps","bio-organisms","bio-ecosystem","bio-biodiversity"],
     "English Core": ["eng-reading","eng-writing","eng-flamingo-prose","eng-flamingo-poetry","eng-vistas"],
     "Physical Education": ["pe-events","pe-biomechanics","pe-injuries","pe-yoga"]
   };
@@ -309,14 +392,18 @@
     "chem-coordination":["chem-dblock"], "chem-amines":["chem-carbonyl"],
     "math-determinants":["math-matrices"], "math-aod":["math-continuity"],
     "math-integrals":["math-continuity"], "math-area":["math-integrals"],
-    "math-de":["math-integrals"], "math-3d":["math-vectors"]
+    "math-de":["math-integrals"], "math-3d":["math-vectors"],
+    "bio-biotech-principles":["bio-molecular"], "bio-biotech-apps":["bio-biotech-principles"]
   };
   const recommendedPrerequisites = {
     "phy-current":["phy-charges","phy-potential"], "phy-moving":["phy-current"],
     "phy-magnetism":["phy-moving"], "phy-devices":["phy-current"],
     "chem-electro":["chem-solutions"], "chem-carbonyl":["chem-halo","chem-alcohols"],
     "chem-biomolecules":["chem-carbonyl"],
-    "math-lpp":["math-matrices"], "math-probability":["math-relations"]
+    "math-lpp":["math-matrices"], "math-probability":["math-relations"],
+    "bio-repro-health":["bio-human-repro"], "bio-evolution":["bio-inheritance","bio-molecular"],
+    "bio-microbes":["bio-health-diseases"], "bio-ecosystem":["bio-organisms"],
+    "bio-biodiversity":["bio-ecosystem"]
   };
 
   const chapterIds = new Set(chapters.map((chapter) => chapter.id));
@@ -424,8 +511,23 @@
       "Physics": {maxMarks:70, color:"#70a5fd"},
       "Chemistry": {maxMarks:70, color:"#62d6b3"},
       "Mathematics": {maxMarks:80, color:"#f6c76d"},
+      "Biology": {maxMarks:70, color:"#78d89b"},
       "English Core": {maxMarks:80, color:"#e89ac7"},
       "Physical Education": {maxMarks:70, color:"#a99bf5"}
+    },
+    biologyCurriculum: {
+      source: "CBSE Class XII Biology curriculum 2025-26",
+      sourceYear: "2025-26",
+      theoryMarks: 70,
+      practicalMarks: 30,
+      note: "CBSE publishes unit-level marks, not official chapter-wise allocations. Verify the latest curriculum and prescribed NCERT edition with your school; an NCERT 2026-27 reprint notice does not confirm a CBSE 2026-27 curriculum.",
+      units: [
+        {unit:"VI",name:"Reproduction",marks:16,chapters:["bio-flowers","bio-human-repro","bio-repro-health"]},
+        {unit:"VII",name:"Genetics and Evolution",marks:20,chapters:["bio-inheritance","bio-molecular","bio-evolution"]},
+        {unit:"VIII",name:"Biology and Human Welfare",marks:12,chapters:["bio-health-diseases","bio-microbes"]},
+        {unit:"IX",name:"Biotechnology and its Applications",marks:12,chapters:["bio-biotech-principles","bio-biotech-apps"]},
+        {unit:"X",name:"Ecology and Environment",marks:10,chapters:["bio-organisms","bio-ecosystem","bio-biodiversity"]}
+      ]
     },
     chapters,
     examinerWatch: Object.fromEntries(chapters.map((chapter) => [chapter.id, chapter.watch])),
@@ -436,7 +538,7 @@
       {id:"revision1",label:"Revision 1"},{id:"revision2",label:"Revision 2"},{id:"mock",label:"Mock-tested"}
     ],
     onboardingStatuses: ["Not started","Theory done","NCERT done","PYQs done","Revised"],
-    targets: {physicsNumericals:25,derivations:1,mathsPYQs:15,writing:1,peFlowcharts:1},
+    targets: {physicsNumericals:25,derivations:1,mathsPYQs:15,biologyPYQs:15,writing:1,peFlowcharts:1},
     writingFormats: [
       {name:"Notice",words:50,minutes:15},{name:"Invitation/Reply",words:50,minutes:15},
       {name:"Letter",words:120,minutes:20},{name:"Report",words:120,minutes:20}
@@ -448,6 +550,8 @@
       {label:"CBSE official marking schemes",url:"https://www.cbse.gov.in/cbsenew/marking-scheme.html",verified:true},
       {label:"CBSE Academic sample-paper archive",url:"https://cbseacademic.nic.in/sqp_archive.html",verified:true},
       {label:"CBSE Academic curriculum and resources",url:"https://cbseacademic.nic.in/",verified:true},
+      {label:"CBSE Class 12 Biology curriculum 2025-26",url:"https://cbseacademic.nic.in/web_material/CurriculumMain26/SrSec/Biology_SrSec_2025-26.pdf",verified:true},
+      {label:"NCERT Class 12 Biology textbook",url:"https://ncert.nic.in/textbook/pdf/lebo1ps.pdf",verified:true},
       {label:"Previous-year papers — add your verified official URL",url:"",verified:false}
     ],
     peQuickReference: {
@@ -459,6 +563,7 @@
       {subject:"Physics",quote:"Draw the diagram, state the law, then substitute. Step marks reward visible thinking.",rule:"Always write the formula before substitution; it can earn a step mark."},
       {subject:"Chemistry",quote:"A conversion is incomplete until the reagent and condition are written.",rule:"For every mechanism, show the intermediate and the electron movement."},
       {subject:"Mathematics",quote:"The final answer is only one line; the method is where most marks live.",rule:"Never forget +C, limits, modulus and domain conditions."},
+      {subject:"Biology",quote:"Name the structure, process and condition precisely; a labelled diagram makes thinking visible.",rule:"Write the term, site, sequence and example — then explain the biological significance."},
       {subject:"English Core",quote:"Format first, evidence second, word limit always.",rule:"Plan value points before writing a timed answer."},
       {subject:"Physical Education",quote:"Define, classify, exemplify — precise NCERT language earns precise marks.",rule:"Turn every PE unit into a flowchart you can reproduce from memory."},
       {subject:"Revision",quote:"Recall without looking is revision; rereading is only recognition.",rule:"Close the book and reproduce the formula, diagram or mechanism."}
