@@ -294,6 +294,80 @@
       "Lifestyle condition → relevant asana/practice → physiological benefit → contraindication and precaution.", "High-yield PE")
   ];
 
+  // Personal recovery defaults supplied by the student, not an official CBSE
+  // chapter-wise marks notification. Edit these arrays or use Settings in the app.
+  const priorityOrders = {
+    "Physics": ["phy-ray","phy-current","phy-moving","phy-magnetism","phy-devices","phy-charges","phy-potential"],
+    "Chemistry": ["chem-electro","chem-dblock","chem-coordination","chem-carbonyl","chem-biomolecules"],
+    "Mathematics": ["math-matrices","math-determinants","math-vectors","math-3d","math-probability","math-continuity","math-aod","math-integrals","math-area","math-de"],
+    "English Core": ["eng-reading","eng-writing","eng-flamingo-prose","eng-flamingo-poetry","eng-vistas"],
+    "Physical Education": ["pe-events","pe-biomechanics","pe-injuries","pe-yoga"]
+  };
+  const requiredPrerequisites = {
+    "phy-wave":["phy-ray"], "phy-emi":["phy-moving"], "phy-ac":["phy-emi"],
+    "phy-atoms":["phy-dual"], "phy-nuclei":["phy-atoms"],
+    "chem-coordination":["chem-dblock"], "chem-amines":["chem-carbonyl"],
+    "math-determinants":["math-matrices"], "math-aod":["math-continuity"],
+    "math-integrals":["math-continuity"], "math-area":["math-integrals"],
+    "math-de":["math-integrals"], "math-3d":["math-vectors"]
+  };
+  const recommendedPrerequisites = {
+    "phy-current":["phy-charges","phy-potential"], "phy-moving":["phy-current"],
+    "phy-magnetism":["phy-moving"], "phy-devices":["phy-current"],
+    "chem-electro":["chem-solutions"], "chem-carbonyl":["chem-halo","chem-alcohols"],
+    "chem-biomolecules":["chem-carbonyl"],
+    "math-lpp":["math-matrices"], "math-probability":["math-relations"]
+  };
+
+  const chapterIds = new Set(chapters.map((chapter) => chapter.id));
+  function validateSeedRuleMap(map, label) {
+    Object.entries(map).forEach(([id, dependencies]) => {
+      if (!chapterIds.has(id)) throw new Error(`${label}: unknown chapter ID ${id}`);
+      if (!Array.isArray(dependencies)) throw new Error(`${label}: ${id} must contain an array`);
+      dependencies.forEach((dependency) => {
+        if (!chapterIds.has(dependency)) throw new Error(`${label}: ${id} maps unknown prerequisite ${dependency}`);
+        if (dependency === id) throw new Error(`${label}: ${id} cannot require itself`);
+      });
+    });
+  }
+  // Priority maps use subject keys, so validate their chapter arrays separately.
+  const subjectNames = new Set(chapters.map((chapter) => chapter.subject));
+  subjectNames.forEach((subject) => { if (!Array.isArray(priorityOrders[subject])) throw new Error(`Priority orders: missing array for ${subject}`); });
+  Object.entries(priorityOrders).forEach(([subject, order]) => {
+    if (!subjectNames.has(subject)) throw new Error(`Priority orders: unknown subject ${subject}`);
+    if (!Array.isArray(order)) throw new Error(`Priority orders: ${subject} must contain an array`);
+    if (new Set(order).size !== order.length) throw new Error(`Priority orders: duplicate chapter ID in ${subject}`);
+    order.forEach((id) => {
+      const chapter = chapters.find((item) => item.id === id);
+      if (!chapter) throw new Error(`Priority orders: unknown chapter ID ${id}`);
+      if (chapter.subject !== subject) throw new Error(`Priority orders: ${id} belongs to ${chapter.subject}, not ${subject}`);
+    });
+  });
+  validateSeedRuleMap(requiredPrerequisites, "Required prerequisites");
+  validateSeedRuleMap(recommendedPrerequisites, "Recommended prerequisites");
+
+  Object.entries(priorityOrders).forEach(([subject, listed]) => {
+    const remaining = chapters.filter((chapter) => chapter.subject === subject && !listed.includes(chapter.id)).map((chapter) => chapter.id);
+    [...listed,...remaining].forEach((id,index) => { const chapter = chapters.find((item) => item.id === id); chapter.priority = index + 1; });
+  });
+  chapters.forEach((chapter) => {
+    chapter.prerequisites = [...new Set(requiredPrerequisites[chapter.id] || [])];
+    chapter.recommended = [...new Set(recommendedPrerequisites[chapter.id] || [])].filter((id) => !chapter.prerequisites.includes(id));
+  });
+
+  function validateSeedAcyclic() {
+    const visiting = new Set(), visited = new Set();
+    function visit(id) {
+      if (visited.has(id)) return;
+      if (visiting.has(id)) throw new Error(`Required prerequisites contain a cycle at ${id}`);
+      visiting.add(id);
+      (requiredPrerequisites[id] || []).forEach(visit);
+      visiting.delete(id); visited.add(id);
+    }
+    chapters.forEach((chapter) => visit(chapter.id));
+  }
+  validateSeedAcyclic();
+
   const schedule = [
     {id:"phy-theory",title:"Physics Theory & Derivations",start:"05:00",end:"06:30",subject:"Physics",kind:"study",slot:"SLOT 1 · Theory & Concepts",mode:"theory"},
     {id:"chem-theory",title:"Chemistry Theory & Mechanisms",start:"06:30",end:"08:00",subject:"Chemistry",kind:"study",slot:"SLOT 1 · Theory & Concepts",mode:"theory"},
@@ -343,6 +417,9 @@
 
   window.BOARD_TOPPER_DATA = {
     version: 1,
+    priorityOrders,
+    requiredPrerequisites,
+    recommendedPrerequisites,
     subjects: {
       "Physics": {maxMarks:70, color:"#70a5fd"},
       "Chemistry": {maxMarks:70, color:"#62d6b3"},
