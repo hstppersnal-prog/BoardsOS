@@ -4,7 +4,7 @@
   "use strict";
 
   const DATA = window.BOARD_TOPPER_DATA;
-  if (!DATA) { document.getElementById("app").innerHTML = `<section class="card danger"><h1>Syllabus data could not load</h1><p>Keep the data/syllabus.js file beside index.html and reload. Your existing local data has not been changed.</p></section>`; return; }
+  if (!DATA) { document.getElementById("app").innerHTML = `<section class="card danger"><h1>Syllabus data could not load</h1><p>Keep the syllabus.js file beside index.html and reload. Your existing local data has not been changed.</p></section>`; return; }
   const STORAGE_KEY = "boardtopper-os-v1";
   const app = document.getElementById("app");
   const focusScreen = document.getElementById("focusScreen");
@@ -49,7 +49,9 @@
     shareUrl: "",
     confirmReset: false,
     showAuditAnswers: false,
-    catchup: false
+    catchup: false,
+    prioritySubject: "Physics",
+    openPriorityChapter: null
   };
 
   function esc(value) {
@@ -84,6 +86,7 @@
   function seededUnit(text) { return (hashString(text) % 1000000) / 1000000; }
   function safeUrl(url) { try { const parsed = new URL(url); return parsed.protocol === "https:" ? parsed.href : ""; } catch { return ""; } }
   function shortDate(key) { return new Intl.DateTimeFormat("en-IN", {day:"numeric",month:"short"}).format(dateFromKey(key)); }
+  function fullDate(key) { return new Intl.DateTimeFormat("en-IN", {day:"numeric",month:"short",year:"numeric"}).format(dateFromKey(key)); }
   function weekday(key) { return new Intl.DateTimeFormat("en-IN", {weekday:"short"}).format(dateFromKey(key)); }
   function defaultExamDate() {
     const now = new Date(); let year = now.getFullYear();
@@ -91,6 +94,10 @@
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
     if (thisYear < today) year += 1;
     return `${year}-02-17`;
+  }
+  function defaultReExamDate() {
+    // Editable default only: the student did not supply an exact January day.
+    return `${defaultExamDate().slice(0, 4)}-01-15`;
   }
   function downloadBlob(filename, content, type = "application/octet-stream") {
     const blob = content instanceof Blob ? content : new Blob([content], {type});
@@ -115,13 +122,84 @@
   function newChapter() {
     return {theory:false,ncert:false,pyqs:false,revision1:false,revision2:false,mock:false,weak:false,ncertChecks:{},derivations:{},practice:{attempted:0,correct:0,seconds:0}};
   }
+  let defaultMetaCache = null;
+  function defaultPriorityForChapter(chapter) {
+    const listed = [...new Set(DATA.priorityOrders?.[chapter.subject] || [])].filter((id) => {
+      const mapped = getChapter(id); return mapped && mapped.subject === chapter.subject;
+    });
+    const remaining = subjectChapters(chapter.subject).filter((item) => !listed.includes(item.id)).map((item) => item.id);
+    const index = [...listed,...remaining].indexOf(chapter.id);
+    return index >= 0 ? index + 1 : 999;
+  }
+  function defaultChapterMeta() {
+    if (defaultMetaCache) return defaultMetaCache;
+    defaultMetaCache = Object.fromEntries(DATA.chapters.map((chapter) => [chapter.id,{
+      priority:defaultPriorityForChapter(chapter),
+      prerequisites:[...(chapter.prerequisites || DATA.requiredPrerequisites?.[chapter.id] || [])],
+      recommended:[...(chapter.recommended || DATA.recommendedPrerequisites?.[chapter.id] || [])]
+    }]));
+    return defaultMetaCache;
+  }
+  function priorityNumber(value) {
+    return value === null || value === undefined || value === "" || typeof value === "boolean" ? NaN : Number(value);
+  }
+  function normalizeChapterMeta(candidate) {
+    const base = defaultChapterMeta(), normalized = deepCopy(base);
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return normalized;
+    DATA.chapters.forEach((chapter) => {
+      const saved = candidate[chapter.id];
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+      const numericPriority = priorityNumber(saved.priority);
+      const cleanDependencies = (value, fallback) => {
+        if (!Array.isArray(value)) return [...fallback];
+        return [...new Set(value.filter((id) => typeof id === "string" && getChapter(id) && id !== chapter.id))];
+      };
+      const prerequisites = cleanDependencies(saved.prerequisites,base[chapter.id].prerequisites);
+      const recommended = cleanDependencies(saved.recommended,base[chapter.id].recommended).filter((id) => !prerequisites.includes(id));
+      normalized[chapter.id] = {
+        priority:Number.isFinite(numericPriority) ? clamp(Math.round(numericPriority),1,999) : base[chapter.id].priority,
+        prerequisites,recommended
+      };
+    });
+    return normalized;
+  }
+  function chapterMetaProblems(candidate) {
+    const problems = [];
+    if (candidate === undefined || candidate === null) return problems;
+    if (typeof candidate !== "object" || Array.isArray(candidate)) return ["Chapter metadata must be an object."];
+    Object.entries(candidate).forEach(([id,meta]) => {
+      if (!getChapter(id)) { problems.push(`Unknown chapter ID: ${id}`); return; }
+      if (!meta || typeof meta !== "object" || Array.isArray(meta)) { problems.push(`Invalid metadata for ${id}.`); return; }
+      ["prerequisites","recommended"].forEach((field) => {
+        if (meta[field] === undefined) return;
+        if (!Array.isArray(meta[field])) { problems.push(`${id} ${field} must be an array.`); return; }
+        meta[field].forEach((dependency) => {
+          if (!getChapter(dependency)) problems.push(`${id} maps unknown ${field} ID: ${dependency}`);
+          else if (dependency === id) problems.push(`${id} cannot depend on itself.`);
+        });
+      });
+    });
+    const normalized = normalizeChapterMeta(candidate), visiting = new Set(), visited = new Set(), path = [];
+    function visit(id) {
+      if (visited.has(id)) return;
+      if (visiting.has(id)) { problems.push(`Required prerequisite cycle: ${[...path.slice(path.indexOf(id)),id].join(" → ")}`); return; }
+      visiting.add(id); path.push(id);
+      (normalized[id]?.prerequisites || []).forEach(visit);
+      path.pop(); visiting.delete(id); visited.add(id);
+    }
+    DATA.chapters.forEach((chapter) => visit(chapter.id));
+    return [...new Set(problems)];
+  }
+  function validDateKey(key) {
+    return typeof key === "string" && /^\d{4}-\d{2}-\d{2}$/.test(key) && localDateKey(dateFromKey(key)) === key;
+  }
   function defaultState() {
     const chapters = {};
     DATA.chapters.forEach((chapter) => { chapters[chapter.id] = newChapter(); });
     return {
       version: 1,
       onboarded: false,
-      profile: {name:"",examDate:defaultExamDate(),startDate:localDateKey(),xp:0,pyqs:0,createdAt:new Date().toISOString()},
+      profile: {name:"",examDate:defaultExamDate(),startDate:localDateKey(),xp:0,pyqs:0,createdAt:new Date().toISOString(),reExam:{enabled:true,date:defaultReExamDate(),label:"January re-exams · Physics, Chemistry & Mathematics",subjects:["Physics","Chemistry","Mathematics"]}},
       settings: {
         theme:"dark",fontSize:100,wake:"05:00",sleep:"22:00",
         schedules:{weekday:deepCopy(DATA.schedule),sunday:deepCopy(DATA.sundaySchedule)},
@@ -131,16 +209,19 @@
         notificationTemplates:{
           wake:"Wake up. Water. Desk. 05:00 Physics Theory starts in 10 min. Phone in another room.",
           slot2:"Slot 2 in 5 min: Physics PYQs 11:00. Block apps NOW.",
-          maths:"Maths Concept Slot at 13:30. Calculus is 35 marks. Show up.",
+          maths:"Maths Concept Slot at 13:30. Follow your current chapter priority. Show every step.",
           pe:"PE Slot 16:00. Flowcharts, not passive reading.",
           sprint:"Problem Sprint at 19:00. Maths PYQs, timer ON. Then Brain Dump."
         },
         targets:deepCopy(DATA.targets),
         activeSubjects:Object.fromEntries(SUBJECTS.map((subject) => [subject,true])),
         subjectWeights:Object.fromEntries(SUBJECTS.map((subject) => [subject,1])),
+        subjectPriority:Object.fromEntries(SUBJECTS.map((subject,index) => [subject,index + 1])),
+        plannerMode:"priority",prerequisiteStage:"pyqs",pauseNonReExam:true,
         weeklyMockDay:0
       },
       chapters,
+      chapterMeta:deepCopy(defaultChapterMeta()),
       daily:{},sessions:[],practiceLogs:[],mistakes:[],mocks:[],formulas:[],englishWritings:[],
       literature:{},peFlowcharts:{},links:deepCopy(DATA.officialLinks),
       lockdown:{android:false,ios:false,desktop:false,phoneAway:false},
@@ -152,12 +233,32 @@
     if (!candidate || typeof candidate !== "object") return base;
     const merged = {...base,...candidate};
     merged.profile = {...base.profile,...(candidate.profile || {})};
+    const savedReExam = candidate.profile?.reExam && typeof candidate.profile.reExam === "object" ? candidate.profile.reExam : {};
+    merged.profile.reExam = {...base.profile.reExam,...savedReExam};
+    merged.profile.reExam.enabled = typeof savedReExam.enabled === "boolean" ? savedReExam.enabled : base.profile.reExam.enabled;
+    merged.profile.reExam.date = validDateKey(savedReExam.date) ? savedReExam.date : base.profile.reExam.date;
+    merged.profile.reExam.label = typeof savedReExam.label === "string" && savedReExam.label.trim() ? savedReExam.label.trim().slice(0,100) : base.profile.reExam.label;
+    merged.profile.reExam.subjects = Array.isArray(savedReExam.subjects) ? [...new Set(savedReExam.subjects.filter((subject) => SUBJECTS.includes(subject)))] : [...base.profile.reExam.subjects];
+    if (!validDateKey(merged.profile.examDate)) merged.profile.examDate = base.profile.examDate;
+    if (!validDateKey(savedReExam.date) && validDateKey(merged.profile.examDate)) merged.profile.reExam.date = `${merged.profile.examDate.slice(0,4)}-01-15`;
+    if (!validDateKey(merged.profile.startDate)) merged.profile.startDate = base.profile.startDate;
     merged.settings = {...base.settings,...(candidate.settings || {})};
     merged.settings.targets = {...base.settings.targets,...(candidate.settings?.targets || {})};
     merged.settings.notificationTimes = {...base.settings.notificationTimes,...(candidate.settings?.notificationTimes || {})};
     merged.settings.notificationTemplates = {...base.settings.notificationTemplates,...(candidate.settings?.notificationTemplates || {})};
     merged.settings.activeSubjects = {...base.settings.activeSubjects,...(candidate.settings?.activeSubjects || {})};
     merged.settings.subjectWeights = {...base.settings.subjectWeights,...(candidate.settings?.subjectWeights || {})};
+    merged.settings.subjectPriority = {...base.settings.subjectPriority,...(candidate.settings?.subjectPriority || {})};
+    SUBJECTS.forEach((subject) => {
+      const priority = priorityNumber(merged.settings.subjectPriority[subject]);
+      merged.settings.subjectPriority[subject] = Number.isFinite(priority) ? clamp(Math.round(priority),1,999) : base.settings.subjectPriority[subject];
+      if (typeof merged.settings.activeSubjects[subject] !== "boolean") merged.settings.activeSubjects[subject] = true;
+      const weight = Number(merged.settings.subjectWeights[subject]);
+      merged.settings.subjectWeights[subject] = Number.isFinite(weight) ? clamp(weight,0.2,3) : 1;
+    });
+    merged.settings.plannerMode = ["priority","weighted"].includes(merged.settings.plannerMode) ? merged.settings.plannerMode : base.settings.plannerMode;
+    merged.settings.prerequisiteStage = ["theory","ncert","pyqs"].includes(merged.settings.prerequisiteStage) ? merged.settings.prerequisiteStage : base.settings.prerequisiteStage;
+    merged.settings.pauseNonReExam = typeof merged.settings.pauseNonReExam === "boolean" ? merged.settings.pauseNonReExam : base.settings.pauseNonReExam;
     const validSchedule = (schedule) => Array.isArray(schedule) && schedule.length > 0 && schedule.every((slot) => slot && typeof slot.id === "string" && typeof slot.title === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(slot.start) && /^([01]\d|2[0-3]):[0-5]\d$/.test(slot.end) && ["study","break","rest","mock"].includes(slot.kind));
     merged.settings.schedules = validSchedule(candidate.settings?.schedules?.weekday) && validSchedule(candidate.settings?.schedules?.sunday) ? deepCopy(candidate.settings.schedules) : base.settings.schedules;
     merged.chapters = {};
@@ -166,6 +267,13 @@
       const practice = {attempted:Math.max(0,Number(saved.practice?.attempted) || 0),correct:Math.max(0,Number(saved.practice?.correct) || 0),seconds:Math.max(0,Number(saved.practice?.seconds) || 0)};
       merged.chapters[chapter.id] = {...newChapter(),...saved,practice,ncertChecks:{...(saved.ncertChecks || {})},derivations:{...(saved.derivations || {})}};
     });
+    const rawMetaProblems = chapterMetaProblems(candidate.chapterMeta);
+    if (rawMetaProblems.length) console.warn("Chapter metadata migration warnings:",rawMetaProblems);
+    merged.chapterMeta = normalizeChapterMeta(candidate.chapterMeta);
+    if (chapterMetaProblems(merged.chapterMeta).length) {
+      console.warn("Invalid saved prerequisite cycle; restored editable seed rules without touching progress.");
+      merged.chapterMeta = deepCopy(base.chapterMeta);
+    }
     ["daily","sessions","practiceLogs","mistakes","mocks","formulas","englishWritings","literature","peFlowcharts","links","lockdown","restrictions","weeklyReviews"].forEach((key) => {
       if (candidate[key] !== undefined) merged[key] = candidate[key];
     });
@@ -194,6 +302,71 @@
   function subjectChapters(subject) { return DATA.chapters.filter((chapter) => chapter.subject === subject); }
   function coreDone(id) { const chapter = state.chapters[id]; return Boolean(chapter?.theory && chapter?.ncert && chapter?.pyqs); }
   function fullyMastered(id) { const chapter = state.chapters[id]; return DATA.stages.every((stage) => Boolean(chapter?.[stage.id])); }
+  function metaForChapter(id) {
+    const chapter = getChapter(id), fallback = defaultChapterMeta()[id];
+    if (!chapter || !fallback) return {priority:999,prerequisites:[],recommended:[]};
+    const saved = state.chapterMeta?.[id] || {}, numericPriority = priorityNumber(saved.priority);
+    const prerequisites = Array.isArray(saved.prerequisites) ? saved.prerequisites : fallback.prerequisites;
+    const recommended = Array.isArray(saved.recommended) ? saved.recommended : fallback.recommended;
+    return {
+      priority:Number.isFinite(numericPriority) ? clamp(Math.round(numericPriority),1,999) : fallback.priority,
+      prerequisites:[...prerequisites],recommended:[...recommended].filter((dependency) => !prerequisites.includes(dependency))
+    };
+  }
+  function reExamActive(key = localDateKey()) {
+    const reExam = state.profile.reExam;
+    return Boolean(reExam?.enabled && reExam.date && dayDiff(reExam.date,key) >= 0);
+  }
+  function subjectDeferred(subject, key = localDateKey()) {
+    return Boolean(reExamActive(key) && state.settings.pauseNonReExam && !(state.profile.reExam.subjects || []).includes(subject));
+  }
+  function planningSubjects(key = localDateKey()) {
+    return SUBJECTS.filter((subject) => state.settings.activeSubjects[subject] !== false && !subjectDeferred(subject,key));
+  }
+  function reExamDaysLabel() {
+    const reExam = state.profile.reExam;
+    if (!reExam?.enabled) return "";
+    const days = dayDiff(reExam.date,localDateKey());
+    return days > 0 ? `Re-exam · ${days}d` : days === 0 ? "Re-exam today" : "Re-exams done";
+  }
+  function prerequisiteStageMet(id) {
+    const chapter = state.chapters[id];
+    if (!chapter) return false;
+    if (state.settings.prerequisiteStage === "pyqs") return coreDone(id);
+    if (state.settings.prerequisiteStage === "ncert") return Boolean(chapter.theory && chapter.ncert);
+    return Boolean(chapter.theory);
+  }
+  function prerequisiteBlockers(chapter) {
+    return (metaForChapter(chapter.id).prerequisites || []).map(getChapter).filter(Boolean).filter((prerequisite) => !prerequisiteStageMet(prerequisite.id));
+  }
+  function priorityQueue(subject) {
+    const ordered = subjectChapters(subject).slice().sort((a,b) => metaForChapter(a.id).priority - metaForChapter(b.id).priority || defaultPriorityForChapter(a) - defaultPriorityForChapter(b) || a.name.localeCompare(b.name));
+    const incomplete = ordered.filter((chapter) => !coreDone(chapter.id));
+    const pool = incomplete.length ? incomplete : ordered.filter((chapter) => !state.chapters[chapter.id].revision1 || !state.chapters[chapter.id].revision2 || !state.chapters[chapter.id].mock);
+    const usable = pool.length ? pool : ordered;
+    const poolIds = new Set(usable.map((chapter) => chapter.id));
+    const result = [], added = new Set(), visiting = new Set();
+    function visit(chapter) {
+      if (added.has(chapter.id)) return true;
+      if (visiting.has(chapter.id)) return false;
+      visiting.add(chapter.id);
+      const blockers = prerequisiteBlockers(chapter);
+      // A cross-subject blocker must be completed in its own subject's queue.
+      if (blockers.some((blocker) => !poolIds.has(blocker.id))) { visiting.delete(chapter.id); return false; }
+      const blockersReady = blockers.slice().sort((a,b) => metaForChapter(a.id).priority - metaForChapter(b.id).priority).every((blocker) => visit(blocker));
+      visiting.delete(chapter.id);
+      if (!blockersReady) return false;
+      added.add(chapter.id); result.push(chapter); return true;
+    }
+    usable.forEach(visit);
+    return result;
+  }
+  function dependencyReaches(startId, targetId, visited = new Set()) {
+    if (startId === targetId) return true;
+    if (visited.has(startId)) return false;
+    visited.add(startId);
+    return (metaForChapter(startId).prerequisites || []).some((id) => dependencyReaches(id,targetId,visited));
+  }
   function statusFromChapter(id) {
     const chapter = state.chapters[id];
     if (chapter.mock) return "Mock-tested";
@@ -228,9 +401,9 @@
     const completionWindow = Math.max(1, totalDays - reserve);
     const elapsed = clamp(dayDiff(localDateKey(), state.profile.startDate), 0, completionWindow);
     const expected = Math.floor(chapters.length * elapsed / completionWindow);
-    const active = state.settings.activeSubjects[subject] !== false;
+    const active = state.settings.activeSubjects[subject] !== false && !subjectDeferred(subject);
     const behind = active ? Math.max(0, expected - core) : 0;
-    return {subject,chapters,active,percent:stageTotal ? Math.round(stageDone / stageTotal * 100) : 0,mastered:mastered.length,total:chapters.length,totalMarks,securedMarks,marksPercent:totalMarks ? Math.round(securedMarks / totalMarks * 100) : 0,core,tier1Left,tier2Left,phase,behind,onTrack:behind === 0};
+    return {subject,chapters,active,deferred:subjectDeferred(subject),percent:stageTotal ? Math.round(stageDone / stageTotal * 100) : 0,mastered:mastered.length,total:chapters.length,totalMarks,securedMarks,marksPercent:totalMarks ? Math.round(securedMarks / totalMarks * 100) : 0,core,tier1Left,tier2Left,phase,behind,onTrack:behind === 0};
   }
   function getSchedule(key = localDateKey()) {
     const sunday = dateFromKey(key).getDay() === 0;
@@ -244,8 +417,9 @@
     const next = schedule.find((slot) => timeToMinutes(slot.start) > minute) || null;
     return {current,next};
   }
-  function eligibleChapters(subject) {
-    if (state.settings.activeSubjects[subject] === false) return [];
+  function eligibleChapters(subject, key = localDateKey()) {
+    if (state.settings.activeSubjects[subject] === false || subjectDeferred(subject,key)) return [];
+    if (state.settings.plannerMode === "priority") return priorityQueue(subject);
     const chapters = subjectChapters(subject);
     const stats = subjectStats(subject);
     if (stats.phase === "A") return chapters.filter((chapter) => chapter.tier === 1 && !coreDone(chapter.id));
@@ -253,13 +427,20 @@
     const needsRevision = chapters.filter((chapter) => !state.chapters[chapter.id].revision1 || !state.chapters[chapter.id].revision2 || !state.chapters[chapter.id].mock);
     return needsRevision.length ? needsRevision : chapters;
   }
+  function priorityBlockedFallback(subjects) {
+    return subjects.flatMap((subject) => subjectChapters(subject)).filter((chapter) => prerequisiteBlockers(chapter).length).sort((a,b) => {
+      const subjectDifference = Number(state.settings.subjectPriority[a.subject]) - Number(state.settings.subjectPriority[b.subject]);
+      return subjectDifference || metaForChapter(a.id).priority - metaForChapter(b.id).priority || defaultPriorityForChapter(a) - defaultPriorityForChapter(b) || a.name.localeCompare(b.name);
+    })[0] || null;
+  }
   function selectChapter(subject, key, salt = "") {
-    if (state.settings.activeSubjects[subject] === false) return null;
-    let pool = eligibleChapters(subject);
+    if (state.settings.activeSubjects[subject] === false || subjectDeferred(subject,key)) return null;
+    let pool = eligibleChapters(subject,key);
+    if (state.settings.plannerMode === "priority") return pool[0] || priorityBlockedFallback([subject]);
     if (!pool.length) pool = subjectChapters(subject);
     if (!pool.length) return null;
     const ranked = pool.map((chapter) => {
-      const weakWeight = state.chapters[chapter.id].weak ? 3 : 2; // exactly 1.5× weak-chapter frequency
+      const weakWeight = state.chapters[chapter.id].weak ? 3 : 2; // exactly 1.5× weak-chapter frequency in weighted mode
       const subjectWeight = Math.max(0.1, Number(state.settings.subjectWeights[subject]) || 1);
       const random = Math.max(0.000001, seededUnit(`${key}|${subject}|${salt}|${chapter.id}`));
       return {chapter,score:Math.pow(random, 1 / (weakWeight * subjectWeight))};
@@ -267,9 +448,21 @@
     return ranked[0].chapter;
   }
   function selectRevisionChapter(key, salt = "") {
-    const active = DATA.chapters.filter((chapter) => state.settings.activeSubjects[chapter.subject] !== false);
+    const subjects = planningSubjects(key);
+    if (!subjects.length) return null;
+    if (state.settings.plannerMode === "priority") {
+      const queues = subjects.slice().sort((a,b) => Number(state.settings.subjectPriority[a]) - Number(state.settings.subjectPriority[b])).map((subject) => {
+        const fullQueue = eligibleChapters(subject,key), unmastered = fullQueue.filter((chapter) => !fullyMastered(chapter.id));
+        return {subject,queue:unmastered.length ? unmastered : fullQueue};
+      }).filter((item) => item.queue.length);
+      if (!queues.length) return priorityBlockedFallback(subjects);
+      const start = hashString(`${key}|revision|${salt}`) % queues.length;
+      return queues[start].queue[0];
+    }
+    const active = DATA.chapters.filter((chapter) => subjects.includes(chapter.subject));
     const pool = active.filter((chapter) => !fullyMastered(chapter.id));
-    const usable = pool.length ? pool : active.length ? active : DATA.chapters;
+    const usable = pool.length ? pool : active;
+    if (!usable.length) return null;
     return usable.map((chapter) => {
       const weight = (state.chapters[chapter.id].weak ? 3 : 2) * Math.max(0.1,Number(state.settings.subjectWeights[chapter.subject]) || 1);
       const random = Math.max(0.000001,seededUnit(`${key}|revision|${salt}|${chapter.id}`));
@@ -303,12 +496,26 @@
   }
   function buildSlotPlan(slot, key) {
     if (slot.kind === "mock") return {chapter:null,topics:["Full syllabus mixed paper","Official marking-scheme analysis"],keyItem:{name:"Section-wise time allocation",type:"Strategy"},tasks:generateSlotTasks(slot,null,["Full syllabus mixed paper"],{name:"Section-wise time allocation"},key),watch:["Follow the actual paper's instructions; the built-in section timings are planning suggestions only.","Do not pause for phones, notes or unrelated tabs; log every interruption.","After the paper, mark with the official scheme and separate silly loss from concept loss."],stepTip:"Attempt → timed section closure → official marking scheme → section marks → error classification → repair plan."};
+    if (SUBJECTS.includes(slot.subject) && subjectDeferred(slot.subject,key)) return {
+      chapter:null,
+      topics:[`Re-exam recovery mode: new ${slot.subject} chapters are paused`,`Optional light review only; PCM re-exam priorities come first`],
+      keyItem:null,
+      tasks:[`Re-exam mode: do not start a new ${slot.subject} chapter before ${state.profile.reExam.date}.`,`Use this block for rest or at most 15 minutes of optional light review.`,`Edit Re-exam Settings if you want ${slot.subject} to continue during recovery mode.`],
+      watch:["This pause is an editable planning preference, not a reason to neglect sleep, meals or breaks.","Non-re-exam subjects automatically return to the planner after the re-exam date.","Change the re-exam subjects or disable the pause in Settings at any time."],
+      stepTip:"Protect the January re-exam priority order. Use Settings → Exams & Planner to change this behaviour."
+    };
     const cached = state.daily[key]?.plans?.[slot.id];
     const chapter = cached?.chapterId ? getChapter(cached.chapterId) : slot.subject === "Revision" ? selectRevisionChapter(key, slot.id) : selectChapter(slot.subject, key, "chapter");
     if (!chapter) return {chapter:null,topics:["No chapter assigned"],keyItem:null,tasks:[],watch:[],stepTip:"Edit Subjects in Settings or add a chapter to the editable syllabus seed."};
+    if (state.settings.plannerMode === "priority" && prerequisiteBlockers(chapter).length) {
+      const blockers = prerequisiteBlockers(chapter);
+      return {chapter:null,topics:[`Prerequisite lock for ${chapter.name}`,...blockers.map((item) => item.name)],keyItem:null,tasks:blockers.map((item) => `Complete ${item.name} to the selected ${state.settings.prerequisiteStage} unlock stage before ${chapter.name}.`),watch:["Required prerequisites are enforced in strict mode. Open Settings to change the unlock stage or override a rule."],stepTip:"Finish the required prerequisite first; recommended preparation never creates this lock."};
+    }
     const topics = cached?.topics || rotatedItems(chapter.subtopics, `${key}|${slot.id}|topics`, 2);
     const keyItem = cached?.keyItem || (chapter.keyItems.length ? chapter.keyItems[hashString(`${key}|${slot.id}|key`) % chapter.keyItems.length] : {name:chapter.subtopics[0],type:"Recall item"});
-    return {chapter,topics,keyItem,tasks:generateSlotTasks(slot,chapter,topics,keyItem,key),watch:chapter.watch,stepTip:chapter.stepTip};
+    const recommended = (metaForChapter(chapter.id).recommended || []).map(getChapter).filter(Boolean);
+    const guidance = recommended.length ? [`Recommended preparation (not a lock): ${recommended.map((item) => `${item.subject} — ${item.name}`).join("; ")}.`] : [];
+    return {chapter,topics,keyItem,tasks:generateSlotTasks(slot,chapter,topics,keyItem,key),watch:[...chapter.watch,...guidance],stepTip:chapter.stepTip};
   }
   function blankDaily(key) {
     return {date:key,plans:{},tasks:[],targets:Object.fromEntries(Object.entries(state.settings.targets).map(([name,goal]) => [name,{current:0,goal:Number(goal)}])),sessions:{},distractions:[],restrictions:{},notified:[],audit:null,auditDraft:null,closed:false,winddownDismissed:false,derivationCredits:[],peCredits:[]};
@@ -338,6 +545,23 @@
     });
     syncMistakeTasks(key, false);
     if (persist) save();
+    return daily;
+  }
+  function rebuildDailyPlan(key = localDateKey()) {
+    const daily = ensureDaily(key,false), oldTasks = daily.tasks.slice(), generated = [];
+    daily.plans = {};
+    getSchedule(key).filter((slot) => slot.kind === "study" || slot.kind === "mock").forEach((slot) => {
+      const plan = buildSlotPlan(slot,key);
+      daily.plans[slot.id] = {chapterId:plan.chapter?.id || null,topics:deepCopy(plan.topics),keyItem:deepCopy(plan.keyItem)};
+      plan.tasks.forEach((text,index) => {
+        const id = `${key}:${slot.id}:${index}`, previous = oldTasks.find((task) => task.id === id);
+        generated.push(previous?.done ? previous : {id,slotId:slot.id,text,done:false,custom:false,backlog:false,priority:index === 0 ? "high" : "normal",replanned:true});
+      });
+    });
+    const generatedIds = new Set(generated.map((task) => task.id));
+    oldTasks.forEach((task) => { if (!generatedIds.has(task.id) && (task.custom || task.backlog || task.mistakeId || task.done)) generated.push(task); });
+    daily.tasks = generated;
+    syncMistakeTasks(key,false); save();
     return daily;
   }
   function mistakeResurfaces(mistake, key) {
@@ -470,6 +694,11 @@
       ${!done ? `<details><summary>Cut short? A reason is mandatory</summary><div class="cutshort-box"><label for="reason-${esc(slot.id)}">Why did this session end early? This is saved in your accountability log.</label><textarea id="reason-${esc(slot.id)}" data-reason-slot="${esc(slot.id)}" placeholder="Example: Family emergency; completed 20 minutes and will carry the remaining PYQs."></textarea><button class="button danger small mt-1" type="button" data-action="cutshort" data-slot="${esc(slot.id)}" data-date="${key}">Log cut short with reason</button></div></details>` : ""}
     </article>`;
   }
+  function examModeBannerHTML() {
+    const reExam = state.profile.reExam, active = reExamActive(), deferred = SUBJECTS.filter((subject) => subjectDeferred(subject));
+    const modeText = !reExam.enabled ? "Re-exam recovery mode is off. The customizable board planner is active." : active ? `Recovery mode is ON for ${(reExam.subjects || []).join(", ")}. ${deferred.length ? `New chapters are paused for ${deferred.join(", ")}.` : "All selected subjects remain active."}` : "The re-exam date has passed. Full board preparation is active for every enabled subject.";
+    return `<section class="card ${active ? "danger" : "accent"}"><span class="eyebrow">Two-Exam Mission Control</span><div class="grid two"><div><h3>January re-exams</h3><p><strong>${esc(reExam.label)}</strong><br>${esc(fullDate(reExam.date))} · ${esc(reExamDaysLabel() || "Disabled")}</p></div><div><h3>Final boards</h3><p><strong>${esc(fullDate(state.profile.examDate))}</strong><br>${esc(daysLeftLabel())}</p></div></div><p class="small mt-2">${esc(modeText)}</p><p class="small">Planner: <strong>${state.settings.plannerMode === "priority" ? "Strict custom priority + prerequisites" : "Tier-based weighted plan · weak chapters 1.5×"}</strong>. Prerequisite unlock stage: <strong>${esc(state.settings.prerequisiteStage)}</strong>.</p><div class="button-row"><button class="button primary" type="button" data-action="nav" data-route="settings">Edit Exams & Priorities</button><button class="button ghost" type="button" data-action="rebuild-plan">Apply to Today’s Unfinished Tasks</button></div></section>`;
+  }
   function missionBriefHTML(key) {
     const seen = new Set(), rows = [];
     getSchedule(key).filter((slot) => slot.kind === "study" && slot.subject !== "Revision").forEach((slot) => {
@@ -489,10 +718,11 @@
     const backlog = stats.backlog;
     const mockDue = dateFromKey(key).getDay() === Number(state.settings.weeklyMockDay) && !state.mocks.some((mock) => dayDiff(key,mock.date) >= 0 && dayDiff(key,mock.date) < 7);
     return `<section class="card mission accent">
-      <div class="mission-head"><div><span class="eyebrow">Mission Brief · ${esc(shortDate(key))}</span><h1>${esc(greeting)}, ${esc(firstName)}.<br>Marks follow visible steps.</h1><p class="mission-copy">Tier 1 is locked before Tier 2. Weak chapters receive 1.5× frequency. Complete the timer, show the method, then close the book and recall.</p></div>${ringSVG(stats.percent)}</div>
+      <div class="mission-head"><div><span class="eyebrow">Mission Brief · ${esc(shortDate(key))}</span><h1>${esc(greeting)}, ${esc(firstName)}.<br>Marks follow visible steps.</h1><p class="mission-copy">${state.settings.plannerMode === "priority" ? "Your custom chapter order leads. Required prerequisites unlock first; recommended preparation stays optional." : "Tier 1 is locked before Tier 2. Weak chapters receive 1.5× frequency."} Complete the timer, show the method, then close the book and recall.</p></div>${ringSVG(stats.percent)}</div>
       ${missionBriefHTML(key)}
-      <div class="stat-grid"><div class="stat"><strong>${currentStreak()} days</strong><span>Current streak</span></div><div class="stat"><strong>${esc(daysLeftLabel())}</strong><span>${esc(shortDate(state.profile.examDate))} exam</span></div><div class="stat"><strong>${formatMinutes(focused)}</strong><span>Focused today</span></div><div class="stat"><strong>${stats.done}/${stats.total}</strong><span>Micro-tasks</span></div><div class="stat"><strong>${distractions.count}</strong><span>Distractions · ${distractions.minutes}m</span></div></div>
+      <div class="stat-grid"><div class="stat"><strong>${currentStreak()} days</strong><span>Current streak</span></div><div class="stat"><strong>${esc(reExamDaysLabel() || "Off")}</strong><span>January re-exams</span></div><div class="stat"><strong>${esc(daysLeftLabel())}</strong><span>${esc(shortDate(state.profile.examDate))} final boards</span></div><div class="stat"><strong>${formatMinutes(focused)}</strong><span>Focused today</span></div><div class="stat"><strong>${stats.done}/${stats.total}</strong><span>Micro-tasks</span></div><div class="stat"><strong>${distractions.count}</strong><span>Distractions · ${distractions.minutes}m</span></div></div>
     </section>
+    ${examModeBannerHTML()}
     ${mockDue ? `<section class="card accent"><span class="eyebrow">Weekly mock reminder</span><h2>Today is mock day. One paper. Full timing. Honest marking.</h2><p>Use an official paper and enter section-wise marks afterwards. The built-in section timings are editable planning suggestions, not a claimed official pattern.</p><button class="button primary" type="button" data-action="nav" data-route="mocks">Open Mock Test Module</button></section>` : ""}
     ${backlog > 10 || ui.catchup ? `<section class="card danger"><span class="eyebrow">Backlog cap exceeded · ${backlog} open</span><h2>Catch-up Day suggested — do not sacrifice sleep.</h2><p>Clear the three oldest high-priority backlog items first. The planner will keep you in Tier 1; edit a slot only in Settings if you truly need extra time.</p><div class="button-row"><button class="button danger" type="button" data-action="show-catchup">Show oldest 3</button><button class="button ghost" type="button" data-action="nav" data-route="plan">Open recovery planner</button></div>${ui.catchup ? `<ol class="rank-list">${daily.tasks.filter((task) => task.backlog && !task.done).slice(0,3).map((task) => `<li>${esc(task.text)}</li>`).join("")}</ol>` : ""}</section>` : ""}
     <div class="grid two mt-2"><section class="card current-banner"><span class="eyebrow">Current slot</span>${info.current ? `<h2>${esc(info.current.title)}</h2><p>${esc(info.current.start)}–${esc(info.current.end)} · ${esc(info.current.slot)}</p><div class="live-countdown" data-countdown-end="${epochForTime(key,info.current.end)}">--:--</div><small>remaining in this slot</small>` : `<h2>No active slot</h2><p>The next fixed block is shown beside this card.</p>`}</section><section class="card next-banner"><span class="eyebrow">Next slot preview</span>${info.next ? `<h2>${esc(info.next.title)}</h2><p>${esc(info.next.start)}–${esc(info.next.end)} · ${esc(info.next.subject || info.next.kind)}</p><div class="live-countdown" data-countdown-start="${epochForTime(key,info.next.start)}">--:--</div><small>until start</small>` : `<h2>Day complete</h2><p>Hard rest. Night Audit, then sleep by ${esc(state.settings.sleep)}.</p>`}</section></div>
@@ -515,14 +745,14 @@
     const mistakeTypes = {};
     state.mistakes.filter((mistake) => dates.includes(mistake.date)).forEach((mistake) => { mistakeTypes[mistake.type] = (mistakeTypes[mistake.type] || 0) + 1; });
     const topMistake = Object.entries(mistakeTypes).sort((a,b) => b[1] - a[1])[0];
-    const next = DATA.chapters.filter((chapter) => chapter.tier === 1 && !coreDone(chapter.id)).sort((a,b) => Number(state.chapters[b.id].weak) - Number(state.chapters[a.id].weak) || b.marks - a.marks).slice(0,3);
-    return {weekEnding:key,wins:[`${formatMinutes(sum(sessions.map((session) => session.minutes)))} of logged focused work`,`${tasksDone} micro-tasks completed`,`${state.mocks.filter((mock) => dates.includes(mock.date)).length} mock paper(s) marked`,`${mastered}/${DATA.chapters.length} chapters fully mastered`],gaps:[`${distractions.count} tab/app exits · ${Math.round(distractions.seconds/60)} distraction minutes`,`${taskStats(key).backlog} backlog tasks today`,behind.length ? `Behind: ${behind.map((stats) => `${stats.subject} by ${stats.behind}`).join(", ")}` : "No subject is behind the time-based pace",topMistake ? `Top mistake: ${topMistake[0]} (${topMistake[1]})` : "No new mistakes logged this week"],next:next.length ? next.map((chapter) => `${chapter.subject}: ${chapter.name} — theory + NCERT + PYQs before Tier 2`) : ["Begin Revision Phase: closed-book Revision 1, Revision 2 and full mocks.","Protect one full mock and marking-scheme analysis this week.","Keep the numeric daily targets; do not add more subjects."]}
+    const next = state.settings.plannerMode === "priority" ? planningSubjects(key).slice().sort((a,b) => state.settings.subjectPriority[a] - state.settings.subjectPriority[b]).flatMap((subject) => eligibleChapters(subject,key).slice(0,1)).slice(0,3) : DATA.chapters.filter((chapter) => chapter.tier === 1 && !coreDone(chapter.id) && planningSubjects(key).includes(chapter.subject)).sort((a,b) => Number(state.chapters[b.id].weak) - Number(state.chapters[a.id].weak) || b.marks - a.marks).slice(0,3);
+    return {weekEnding:key,wins:[`${formatMinutes(sum(sessions.map((session) => session.minutes)))} of logged focused work`,`${tasksDone} micro-tasks completed`,`${state.mocks.filter((mock) => dates.includes(mock.date)).length} mock paper(s) marked`,`${mastered}/${DATA.chapters.length} chapters fully mastered`],gaps:[`${distractions.count} tab/app exits · ${Math.round(distractions.seconds/60)} distraction minutes`,`${taskStats(key).backlog} backlog tasks today`,behind.length ? `Behind: ${behind.map((stats) => `${stats.subject} by ${stats.behind}`).join(", ")}` : "No subject is behind the time-based pace",topMistake ? `Top mistake: ${topMistake[0]} (${topMistake[1]})` : "No new mistakes logged this week"],next:next.length ? next.map((chapter) => `${chapter.subject}: ${chapter.name} — ${state.settings.plannerMode === "priority" ? `priority ${metaForChapter(chapter.id).priority}; required prerequisites first` : "theory + NCERT + PYQs before Tier 2"}`) : ["Begin Revision Phase: closed-book Revision 1, Revision 2 and full mocks.","Protect one full mock and marking-scheme analysis this week.","Keep the numeric daily targets; do not add more subjects."]}
   }
   function weeklyReviewHTML() {
     const key = localDateKey(), sunday = dateFromKey(key).getDay() === 0;
     if (sunday && !state.weeklyReviews[key]) { state.weeklyReviews[key] = weeklyReviewData(); save(); }
     const review = state.weeklyReviews[key] || weeklyReviewData();
-    return `<section class="card accent"><div class="card-head"><div><span class="eyebrow">${sunday ? "Sunday · Auto-generated" : "Weekly Review · Live preview"}</span><h2>Week ending ${esc(shortDate(review.weekEnding))}</h2><p>${sunday ? "Saved for this Sunday. Revisit it from Plan after study hours." : "This becomes your saved review on Sunday; no pop-up interrupts study."}</p></div><button class="button small ghost" type="button" data-action="print-review">Print</button></div><div class="grid two"><div><h3>Wins</h3><ul class="rank-list">${review.wins.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div><div><h3>Gaps</h3><ul class="rank-list">${review.gaps.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div></div><h3 class="mt-2">Next week’s targets</h3><ol class="rank-list">${review.next.map((item) => `<li>${esc(item)}</li>`).join("")}</ol><p class="small mt-2"><strong>Never miss twice:</strong> if yesterday was missed, clear three backlog items and resume the next Tier 1 chapter today. Do not punish yourself with lost sleep.</p></section>`;
+    return `<section class="card accent"><div class="card-head"><div><span class="eyebrow">${sunday ? "Sunday · Auto-generated" : "Weekly Review · Live preview"}</span><h2>Week ending ${esc(shortDate(review.weekEnding))}</h2><p>${sunday ? "Saved for this Sunday. Revisit it from Plan after study hours." : "This becomes your saved review on Sunday; no pop-up interrupts study."}</p></div><button class="button small ghost" type="button" data-action="print-review">Print</button></div><div class="grid two"><div><h3>Wins</h3><ul class="rank-list">${review.wins.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div><div><h3>Gaps</h3><ul class="rank-list">${review.gaps.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></div></div><h3 class="mt-2">Next week’s targets</h3><ol class="rank-list">${review.next.map((item) => `<li>${esc(item)}</li>`).join("")}</ol><p class="small mt-2"><strong>Never miss twice:</strong> if yesterday was missed, clear three backlog items and resume the next ${state.settings.plannerMode === "priority" ? "custom-priority" : "Tier 1"} chapter today. Do not punish yourself with lost sleep.</p></section>`;
   }
   function distractionReportHTML() {
     const report = weeklyDistractionReport();
@@ -539,7 +769,7 @@
   }
   function renderPlan() {
     const key = localDateKey();
-    return `<div class="section-head"><div><span class="eyebrow">Auto-Planner</span><h1>Phase control, not guesswork.</h1><p>Phase A: Tier 1 theory + NCERT + PYQs → Phase B: Tier 2 → Phase C: two revisions + mocks.</p></div></div><div class="grid two">${SUBJECTS.map((subject) => { const stats = subjectStats(subject), queue = eligibleChapters(subject), next = queue[0]; return `<article class="card"><div class="card-head"><div><span class="eyebrow">${esc(subject)}</span><h2>Phase ${stats.phase} · ${stats.phase === "A" ? "Tier 1 completion" : stats.phase === "B" ? "Tier 2" : "Full revision + mocks"}</h2></div><span class="badge ${!stats.active ? "" : stats.onTrack ? "success" : "danger"}">${!stats.active ? "Paused" : stats.onTrack ? "On track" : `Behind by ${stats.behind}`}</span></div><div class="mastery-label"><span>${stats.core}/${stats.total} chapters core-complete</span><span>${stats.tier1Left} T1 · ${stats.tier2Left} T2 left</span></div><div class="bar"><span style="width:${stats.core/stats.total*100}%"></span></div><p class="small mt-2"><strong>Next in queue:</strong> ${next ? esc(next.name) : state.settings.activeSubjects[subject] === false ? "Subject paused in Settings" : "Revision / mock cycle"}. ${stats.behind ? `Catch-up: keep the next ${Math.min(stats.behind,3)} ${esc(subject)} slots on Tier 1; use Sunday repair and never cut sleep.` : "Protect revision quality and full-paper accuracy."}</p><button class="button small ghost" type="button" data-action="open-subject" data-subject="${esc(subject)}">Open chapter matrix</button></article>`; }).join("")}</div><div class="section-head"><div><h2>Accountability Reviews</h2><p>Generated from your local logs, not from generic motivational noise.</p></div></div>${weeklyReviewHTML()}<div class="mt-2">${distractionReportHTML()}</div><div class="section-head"><div><h2>Fixed Schedule & Recovery</h2><p>Weekday and Sunday templates are editable only in Settings.</p></div><button class="button small" type="button" data-action="nav" data-route="settings">Edit schedule</button></div><section class="card"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Weekday / Sunday template</th><th>Type</th></tr></thead><tbody>${getSchedule(key).map((slot) => `<tr><td class="nowrap">${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(slot.title)}</td><td>${esc(slot.kind)}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">Sunday’s lighter mock + review template is ${state.settings.sundayLight ? "enabled" : "disabled"}. The planner never shortens breaks, moves sleep, or changes times in response to backlog.</p></section><div class="section-head"><div><h2>Focus Lockdown</h2><p>Set this up once with a parent; verify it every day.</p></div></div>${lockdownHTML()}<div class="mt-2">${remindersHTML()}</div>`;
+    return `<div class="section-head"><div><span class="eyebrow">Customizable Recovery Planner</span><h1>Your sequence. Required steps first.</h1><p>${state.settings.plannerMode === "priority" ? "Strict mode follows your chapter numbers; required prerequisites are inserted before their dependents." : "Original weighted mode: Phase A Tier 1 → Phase B Tier 2 → Phase C revisions and mocks; weak chapters receive 1.5× frequency."}</p></div><button class="button primary" type="button" data-action="nav" data-route="settings">Customize Plan</button></div>${examModeBannerHTML()}<div class="grid two">${SUBJECTS.map((subject) => { const stats = subjectStats(subject), queue = eligibleChapters(subject), next = queue[0]; const title = state.settings.plannerMode === "priority" ? `${queue.length} queued · priority order` : `Phase ${stats.phase} · ${stats.phase === "A" ? "Tier 1 completion" : stats.phase === "B" ? "Tier 2" : "Full revision + mocks"}`; return `<article class="card"><div class="card-head"><div><span class="eyebrow">${esc(subject)}</span><h2>${esc(title)}</h2></div><span class="badge ${!stats.active ? "" : stats.onTrack ? "success" : "danger"}">${stats.deferred ? "Recovery pause" : !stats.active ? "Paused" : stats.onTrack ? "On track" : `Behind by ${stats.behind}`}</span></div><div class="mastery-label"><span>${stats.core}/${stats.total} chapters core-complete</span><span>${stats.tier1Left} T1 · ${stats.tier2Left} T2 left</span></div><div class="bar"><span style="width:${stats.core/stats.total*100}%"></span></div><p class="small mt-2"><strong>Next in queue:</strong> ${next ? esc(next.name) : !stats.active ? "Paused or deferred in Settings" : state.settings.plannerMode === "priority" ? "No unlocked chapter — complete required prerequisites or edit the rules" : "Revision / mock cycle"}. ${next && state.settings.plannerMode === "priority" && metaForChapter(next.id).prerequisites?.length ? `Required before it: ${prerequisiteBlockers(next).map((chapter) => esc(chapter.name)).join(", ") || "prerequisites met"}.` : ""} ${stats.behind ? `Catch-up: use the next ${Math.min(stats.behind,3)} ${esc(subject)} slots; never cut sleep.` : "Protect revision quality and full-paper accuracy."}</p><button class="button small ghost" type="button" data-action="open-subject" data-subject="${esc(subject)}">Open chapter matrix</button><button class="button small secondary" type="button" data-action="open-priorities" data-subject="${esc(subject)}">Edit chapter order</button></article>`; }).join("")}</div><div class="section-head"><div><h2>Accountability Reviews</h2><p>Generated from your local logs, not from generic motivational noise.</p></div></div>${weeklyReviewHTML()}<div class="mt-2">${distractionReportHTML()}</div><div class="section-head"><div><h2>Fixed Schedule & Recovery</h2><p>Weekday and Sunday templates are editable only in Settings.</p></div><button class="button small" type="button" data-action="nav" data-route="settings">Edit schedule</button></div><section class="card"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Weekday / Sunday template</th><th>Type</th></tr></thead><tbody>${getSchedule(key).map((slot) => `<tr><td class="nowrap">${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(slot.title)}</td><td>${esc(slot.kind)}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">Sunday’s lighter mock + review template is ${state.settings.sundayLight ? "enabled" : "disabled"}. The planner never shortens breaks, moves sleep, or changes times in response to backlog.</p></section><div class="section-head"><div><h2>Focus Lockdown</h2><p>Set this up once with a parent; verify it every day.</p></div></div>${lockdownHTML()}<div class="mt-2">${remindersHTML()}</div>`;
   }
 
   function renderProgress() {
@@ -571,7 +801,7 @@
   }
   function renderChapters() {
     const subject = ui.chapterSubject, chapters = subjectChapters(subject);
-    return `<section class="card"><div class="inline-field"><div class="field"><label for="chapterSubject">Subject matrix</label><select id="chapterSubject" data-change="chapter-subject">${SUBJECTS.map((item) => `<option ${item === subject ? "selected" : ""}>${esc(item)}</option>`).join("")}</select></div></div><p class="small">Tick a stage only when the work is genuinely complete. Weak chapters receive 1.5× planner frequency. Onboarding statuses map sequentially; advanced revision stages remain independently editable here.</p><div class="table-wrap"><table class="matrix"><thead><tr><th>Chapter</th>${DATA.stages.map((stage) => `<th>${esc(stage.label)}</th>`).join("")}<th>Weak</th><th>Onboarding status</th></tr></thead><tbody>${chapters.map((chapter) => { const saved = state.chapters[chapter.id], actualStatus = statusFromChapter(chapter.id), selectStatus = ["Revised ×2","Mock-tested"].includes(actualStatus) ? "Revised" : actualStatus; return `<tr><td class="chapter-row-title"><strong>${esc(chapter.name)}</strong><small>Tier ${chapter.tier} · ${chapter.marks} marks · ${esc(actualStatus)}</small></td>${DATA.stages.map((stage) => `<td><input type="checkbox" data-change="stage" data-chapter="${esc(chapter.id)}" data-stage="${stage.id}" ${saved[stage.id] ? "checked" : ""} aria-label="${esc(stage.label)} for ${esc(chapter.name)}"></td>`).join("")}<td><input type="checkbox" data-change="weak-chapter" data-chapter="${esc(chapter.id)}" ${saved.weak ? "checked" : ""} aria-label="Weak chapter: ${esc(chapter.name)}"></td><td><select class="status-select" data-change="chapter-status" data-chapter="${esc(chapter.id)}" aria-label="Status for ${esc(chapter.name)}">${DATA.onboardingStatuses.map((status) => `<option ${status === selectStatus ? "selected" : ""}>${esc(status)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table></div></section><div class="section-head"><div><h2>NCERT Checklists & Examiner’s Watch</h2><p>Open a chapter to tick exercises and review marking risks.</p></div></div>${chapters.map((chapter) => { const saved = state.chapters[chapter.id]; return `<details class="card"><summary><span><strong>${esc(chapter.name)}</strong><br><small>${esc(chapter.ncert.reference)}</small></span></summary><div class="grid two"><div><h3>NCERT exercise checklist</h3><div class="check-list">${chapter.ncert.exercises.length ? chapter.ncert.exercises.map((exercise,index) => `<label class="check"><input type="checkbox" data-change="ncert-exercise" data-chapter="${esc(chapter.id)}" data-index="${index}" ${saved.ncertChecks[index] ? "checked" : ""}><span>${esc(exercise)}</span></label>`).join("") : `<p>No numbered exercises seeded; use the reference above.</p>`}</div></div><div class="watch"><h4>Examiner’s Watch</h4><ul>${chapter.watch.map((point) => `<li>${esc(point)}</li>`).join("")}</ul></div></div><div class="step-tip mt-2"><strong>Step-Marking Tip</strong>${esc(chapter.stepTip)}</div></details>`; }).join("")}`;
+    return `<section class="card"><div class="inline-field"><div class="field"><label for="chapterSubject">Subject matrix</label><select id="chapterSubject" data-change="chapter-subject">${SUBJECTS.map((item) => `<option ${item === subject ? "selected" : ""}>${esc(item)}</option>`).join("")}</select></div></div><p class="small">Tick a stage only when the work is genuinely complete. ${state.settings.plannerMode === "weighted" ? "Weak chapters receive 1.5× planner frequency in the original weighted mode." : "Strict mode follows your custom priorities; weak flags are used only if you switch to weighted mode."} Onboarding statuses map sequentially; advanced revision stages remain independently editable here.</p><div class="table-wrap"><table class="matrix"><thead><tr><th>Chapter</th>${DATA.stages.map((stage) => `<th>${esc(stage.label)}</th>`).join("")}<th>Weak</th><th>Onboarding status</th></tr></thead><tbody>${chapters.map((chapter) => { const saved = state.chapters[chapter.id], actualStatus = statusFromChapter(chapter.id), selectStatus = ["Revised ×2","Mock-tested"].includes(actualStatus) ? "Revised" : actualStatus; return `<tr><td class="chapter-row-title"><strong>${esc(chapter.name)}</strong><small>Tier ${chapter.tier} · ${chapter.marks} marks · ${esc(actualStatus)}</small></td>${DATA.stages.map((stage) => `<td><input type="checkbox" data-change="stage" data-chapter="${esc(chapter.id)}" data-stage="${stage.id}" ${saved[stage.id] ? "checked" : ""} aria-label="${esc(stage.label)} for ${esc(chapter.name)}"></td>`).join("")}<td><input type="checkbox" data-change="weak-chapter" data-chapter="${esc(chapter.id)}" ${saved.weak ? "checked" : ""} aria-label="Weak chapter: ${esc(chapter.name)}"></td><td><select class="status-select" data-change="chapter-status" data-chapter="${esc(chapter.id)}" aria-label="Status for ${esc(chapter.name)}">${DATA.onboardingStatuses.map((status) => `<option ${status === selectStatus ? "selected" : ""}>${esc(status)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table></div></section><div class="section-head"><div><h2>NCERT Checklists & Examiner’s Watch</h2><p>Open a chapter to tick exercises and review marking risks.</p></div></div>${chapters.map((chapter) => { const saved = state.chapters[chapter.id]; return `<details class="card"><summary><span><strong>${esc(chapter.name)}</strong><br><small>${esc(chapter.ncert.reference)}</small></span></summary><div class="grid two"><div><h3>NCERT exercise checklist</h3><div class="check-list">${chapter.ncert.exercises.length ? chapter.ncert.exercises.map((exercise,index) => `<label class="check"><input type="checkbox" data-change="ncert-exercise" data-chapter="${esc(chapter.id)}" data-index="${index}" ${saved.ncertChecks[index] ? "checked" : ""}><span>${esc(exercise)}</span></label>`).join("") : `<p>No numbered exercises seeded; use the reference above.</p>`}</div></div><div class="watch"><h4>Examiner’s Watch</h4><ul>${chapter.watch.map((point) => `<li>${esc(point)}</li>`).join("")}</ul></div></div><div class="step-tip mt-2"><strong>Step-Marking Tip</strong>${esc(chapter.stepTip)}</div></details>`; }).join("")}`;
   }
   function renderPractice() {
     const subject = ui.practiceSubject, chapters = subjectChapters(subject), derivationChapter = getChapter(ui.derivationChapter) || DATA.chapters[0];
@@ -640,14 +870,23 @@
     return `<div class="section-head"><div><span class="eyebrow">Private Profile · Local Only</span><h1>${esc(state.profile.name || "Topper")}</h1><p>${esc(daysLeftLabel())} · Exam date ${esc(shortDate(state.profile.examDate))} · Data never leaves this browser unless you explicitly share it.</p></div><button class="button" type="button" data-action="nav" data-route="settings">Settings</button></div><div class="grid two"><section class="card accent"><span class="eyebrow">Level ${level} · ${xp} XP</span><h2>Consistency is the cheat code.</h2><div class="mastery-label"><span>Level ${level} → ${level + 1}</span><span>${levelXp}/500 XP</span></div><div class="bar xp-track"><span style="width:${levelXp/5}%"></span></div><div class="metric-list"><div class="metric"><strong>${currentStreak()}</strong><span>Current streak</span></div><div class="metric"><strong>${mastered}/${DATA.chapters.length}</strong><span>Fully mastered</span></div><div class="metric"><strong>${formatMinutes(sum(state.sessions.map((session) => session.minutes)))}</strong><span>Total focused</span></div><div class="metric"><strong>${Number(state.profile.pyqs) || 0}</strong><span>PYQs logged</span></div></div></section><section class="card"><span class="eyebrow">Topper Quote · ${esc(daySubject)}</span><h2>“${esc(quote.quote)}”</h2><div class="step-tip"><strong>Topper Rule of the Day</strong>${esc(quote.rule)}</div><p class="small mt-2">Gamification stays on this page and never interrupts a study timer.</p></section></div><section class="card mt-2"><span class="eyebrow">Badges</span><div class="badge-grid mt-2">${badges.map((badge) => `<div class="achievement ${badge.earned ? "earned" : ""}"><span class="medal" aria-hidden="true">${badge.icon}</span><strong>${esc(badge.name)}</strong><small>${esc(badge.progress)}</small></div>`).join("")}</div></section><section class="card mt-2"><span class="eyebrow">Share & Accountability</span><h2>You choose exactly what leaves the browser.</h2><p>Create a read-only progress card, a compressed URL snapshot, or plain text to send manually after study hours. Snapshots contain stats and your display name, not your mistake answers or backups.</p><div class="button-row"><button class="button primary" type="button" data-action="share-image">Download progress image</button><button class="button secondary" type="button" data-action="share-url">Create read-only URL</button><button class="button" type="button" data-action="copy-summary">Copy WhatsApp / Telegram summary</button><button class="button ghost" type="button" data-action="share-app">Share app</button></div>${ui.shareUrl ? `<div class="field mt-2"><label for="shareUrl">Read-only snapshot URL</label><input id="shareUrl" readonly value="${esc(ui.shareUrl)}"><button class="button small mt-1" type="button" data-action="copy-share-url">Copy snapshot URL</button></div>` : ""}<p class="small mt-2">The app itself is shareable by its deployed URL and installable as a PWA. No social feed, comments, public leaderboard or automatic posting exists.</p></section><div class="grid two mt-2"><section class="card"><span class="eyebrow">Backup</span><h2>Your data is yours.</h2><p>Export regularly. JSON includes chapters, tasks, timers, mistakes, writing drafts, mocks and settings.</p><div class="button-row"><button class="button primary" type="button" data-action="export-json">Export JSON backup</button><button class="button" type="button" data-action="import-json">Import JSON backup</button><button class="button ghost" type="button" data-action="export-ics">Export calendar</button></div></section><section class="card"><span class="eyebrow">Install</span><h2>Keep it on the home screen.</h2><p>Android/desktop: use the Install button when offered or the browser’s “Install app” menu. iPhone/iPad: Safari → Share → Add to Home Screen.</p><button class="button secondary" type="button" data-action="install">Install / show instructions</button><p class="small mt-2">Offline works after the first successful load. Clearing site data removes local progress unless you exported JSON.</p></section></div><details class="card mt-2"><summary>Optional Firebase free-tier sync add-on (not required)</summary><p>This offline build deliberately has no Firebase dependency. If you later want multi-device sync, a developer can add it without changing the core planner:</p><ol class="rank-list"><li>Create a Firebase project on the free Spark plan and register a web app; copy its config into a separate local config file.</li><li>Enable Authentication and Firestore. Use per-user authentication for sync; do not put private student data in a publicly readable database.</li><li>Write owner-only Firestore rules using the authenticated user ID, then test denied access from another account.</li><li>Add an adapter that exports the same JSON schema used here, merges by record ID and updatedAt, and keeps localStorage as the offline cache.</li><li>Deploy the static site with environment-specific config and test offline/online conflict handling. Sync is an upgrade, not a requirement for this app.</li></ol><p class="small"><strong>Honest status:</strong> Firebase is not wired into this build; the steps above are an implementation guide, not a claim that sync is already active.</p></details><section class="card danger mt-2"><span class="eyebrow">Danger Zone</span><h2>Reset this device</h2>${ui.confirmReset ? `<p><strong>This permanently removes local progress on this browser.</strong> Export JSON first if you may need it later.</p><div class="button-row"><button class="button danger" type="button" data-action="reset-confirm">Yes, reset everything</button><button class="button ghost" type="button" data-action="reset-cancel">Cancel</button></div>` : `<p>Reset onboarding, chapter status, tasks, mistakes, mocks and settings. This cannot be undone without a backup.</p><button class="button danger" type="button" data-action="reset-request">Reset all local data</button>`}</section>`;
   }
 
+  function priorityEditorHTML() {
+    const subject = SUBJECTS.includes(ui.prioritySubject) ? ui.prioritySubject : "Physics";
+    const chapters = subjectChapters(subject).slice().sort((a,b) => metaForChapter(a.id).priority - metaForChapter(b.id).priority || a.name.localeCompare(b.name));
+    return `<section class="card mt-2" id="priority-editor"><div class="card-head"><div><span class="eyebrow">Chapter Control · ${esc(subject)}</span><h2>Strict order & prerequisites</h2><p>Lower numbers run first. Unlisted chapters default after your named list. Required prerequisites must reach the selected unlock stage first; recommended items only show guidance.</p></div><select data-change="priority-subject" aria-label="Subject to edit">${SUBJECTS.map((item) => `<option value="${esc(item)}" ${item === subject ? "selected" : ""}>${esc(item)}</option>`).join("")}</select></div><form data-form="save-chapter-meta"><input type="hidden" name="subject" value="${esc(subject)}"><div class="table-wrap"><table><thead><tr><th>Order</th><th>Chapter</th><th>Required prerequisites</th><th>Recommended preparation</th></tr></thead><tbody>${chapters.map((chapter) => { const meta = metaForChapter(chapter.id), options = subjectChapters(subject).filter((item) => item.id !== chapter.id); const extraIds = [...new Set([...(meta.prerequisites || []),...(meta.recommended || [])])].filter((id) => getChapter(id) && getChapter(id).subject !== subject && id !== chapter.id); const allOptions = [...options,...extraIds.map(getChapter).filter(Boolean)]; return `<tr><td><input class="priority-number" type="number" name="priority-${esc(chapter.id)}" min="1" max="999" step="1" value="${metaForChapter(chapter.id).priority}" aria-label="Priority for ${esc(chapter.name)}" required></td><td><strong>${esc(chapter.name)}</strong><br><small>${esc(chapter.id)} · ${chapter.marks} planning marks</small><br><button class="link-button" type="button" data-action="inspect-priority" data-chapter="${esc(chapter.id)}">Check prerequisite status</button>${ui.openPriorityChapter === chapter.id ? `<div class="notice mt-2">Current blockers: ${prerequisiteBlockers(chapter).map((item) => esc(item.name)).join(", ") || "none"}. ${dependencyWarning(chapter.id)}</div>` : ""}</td><td><details><summary>${(meta.prerequisites || []).length} required</summary><div class="check-list">${allOptions.map((item) => `<label class="check"><input type="checkbox" name="required-${esc(chapter.id)}" value="${esc(item.id)}" ${(meta.prerequisites || []).includes(item.id) ? "checked" : ""}><span>${esc(item.name)}<br><small>${esc(item.subject)}</small></span></label>`).join("")}</div></details></td><td><details><summary>${(meta.recommended || []).length} recommended</summary><div class="check-list">${allOptions.map((item) => `<label class="check"><input type="checkbox" name="recommended-${esc(chapter.id)}" value="${esc(item.id)}" ${(meta.recommended || []).includes(item.id) && !(meta.prerequisites || []).includes(item.id) ? "checked" : ""}><span>${esc(item.name)}<br><small>${esc(item.subject)}</small></span></label>`).join("")}</div></details></td></tr>`; }).join("")}</tbody></table></div><p class="small mt-2">To override a seeded rule, save it here. If a box is ticked in both columns, Required wins. Cycles, self-dependencies and unknown chapter IDs are rejected; your previous saved settings remain intact.</p><div class="button-row"><button class="button primary" type="submit">Save ${esc(subject)} order & rules</button><button class="button secondary" type="button" data-action="rebuild-plan">Apply to Today</button></div></form></section>`;
+  }
+  function dependencyWarning(id) {
+    const blockers = prerequisiteBlockers(getChapter(id));
+    return blockers.length ? ` Waiting on ${blockers.length} required chapter${blockers.length === 1 ? "" : "s"}.` : " Required prerequisites are met.";
+  }
   function renderSettings() {
-    const scheduleType = ui.scheduleDayType, schedule = state.settings.schedules[scheduleType];
-    return `<div class="section-head"><div><span class="eyebrow">Settings</span><h1>Edit the system. Keep the discipline.</h1><p>Schedule changes apply only when you save them here; the auto-planner never alters times.</p></div><button class="button ghost" type="button" data-action="nav" data-route="profile">Back to Profile</button></div><div class="grid two"><section class="card"><h2>Profile & Day Boundaries</h2><form data-form="save-profile"><div class="field"><label for="settingsName">Name</label><input id="settingsName" name="name" required maxlength="80" value="${esc(state.profile.name)}"></div><div class="field"><label for="settingsExam">Board exam start date</label><input id="settingsExam" name="examDate" type="date" required value="${esc(state.profile.examDate)}"></div><div class="form-grid two"><div class="field"><label for="settingsWake">Wake time</label><input id="settingsWake" name="wake" type="time" required value="${esc(state.settings.wake)}"></div><div class="field"><label for="settingsSleep">Sleep time</label><input id="settingsSleep" name="sleep" type="time" required value="${esc(state.settings.sleep)}"></div></div><button class="button primary" type="submit">Save profile</button></form></section><section class="card"><h2>Appearance & Behaviour</h2><form data-form="save-preferences"><div class="form-grid two"><div class="field"><label for="settingsTheme">Theme</label><select id="settingsTheme" name="theme"><option value="dark" ${state.settings.theme === "dark" ? "selected" : ""}>Dark (default)</option><option value="light" ${state.settings.theme === "light" ? "selected" : ""}>Light</option></select></div><div class="field"><label for="settingsFont">Font size · 85–125%</label><input id="settingsFont" name="fontSize" type="number" min="85" max="125" step="5" value="${state.settings.fontSize}" required></div></div><div class="switch-row"><label for="settingPomodoro">50/10 Pomodoro in slots ≥60 min<small>Focus and break phases stay inside the original slot.</small></label><input id="settingPomodoro" name="pomodoro" type="checkbox" ${state.settings.pomodoro ? "checked" : ""}></div><div class="switch-row"><label for="settingSunday">Sunday lighter mock + review template<small>Editable below; weekday times remain independent.</small></label><input id="settingSunday" name="sundayLight" type="checkbox" ${state.settings.sundayLight ? "checked" : ""}></div><div class="switch-row"><label for="settingRestriction">Require restriction tick before START<small>Default ON for daily accountability.</small></label><input id="settingRestriction" name="focusCheckRequired" type="checkbox" ${state.settings.focusCheckRequired ? "checked" : ""}></div><div class="switch-row"><label for="settingEarlyAudit">Allow early Night Audit<small>Off by default; useful for testing before 20:00.</small></label><input id="settingEarlyAudit" name="allowEarlyAudit" type="checkbox" ${state.settings.allowEarlyAudit ? "checked" : ""}></div><div class="field mt-2"><label for="weeklyMockDay">Weekly mock day</label><select id="weeklyMockDay" name="weeklyMockDay">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((day,index) => `<option value="${index}" ${Number(state.settings.weeklyMockDay) === index ? "selected" : ""}>${day}</option>`).join("")}</select></div><button class="button primary" type="submit">Save preferences</button></form></section></div><section class="card mt-2"><h2>Daily Numeric Targets</h2><form data-form="save-targets" class="form-grid three">${[["physicsNumericals","Physics numericals"],["derivations","Derivations from memory"],["mathsPYQs","Maths PYQs"],["writing","Timed English pieces"],["peFlowcharts","PE flowcharts"]].map(([key,label]) => `<div class="field"><label for="target-${key}">${label}</label><input id="target-${key}" name="${key}" type="number" min="1" max="500" value="${state.settings.targets[key]}" required></div>`).join("")}<div><button class="button primary" type="submit">Save targets</button></div></form></section><section class="card mt-2"><h2>Subjects & Planning Weight</h2><form data-form="save-subjects"><div class="table-wrap"><table><thead><tr><th>Subject</th><th>Active in planner</th><th>Weight · 0.2–3</th><th>Blueprint marks</th></tr></thead><tbody>${SUBJECTS.map((subject) => `<tr><td>${esc(subject)}</td><td><input type="checkbox" name="active-${esc(subject)}" ${state.settings.activeSubjects[subject] ? "checked" : ""} aria-label="Active ${esc(subject)}"></td><td><input type="number" name="weight-${esc(subject)}" min="0.2" max="3" step="0.1" value="${state.settings.subjectWeights[subject]}" aria-label="Weight for ${esc(subject)}"></td><td>${DATA.subjects[subject].maxMarks}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">Inactive subjects receive no new chapter or Revision assignments; their history and existing schedule cards remain until you edit the schedule below. Weak-chapter weighting remains exactly 1.5× within a subject.</p><button class="button primary mt-2" type="submit">Save subjects</button></form></section><section class="card mt-2"><div class="card-head"><div><h2>Schedule Editor</h2><p>Existing days’ generated tasks are not rewritten. New plan generation uses the saved template.</p></div><select id="scheduleDayType" data-change="schedule-day-type" aria-label="Schedule template"><option value="weekday" ${scheduleType === "weekday" ? "selected" : ""}>Weekday · Mon–Sat</option><option value="sunday" ${scheduleType === "sunday" ? "selected" : ""}>Sunday</option></select></div><form data-form="save-schedule"><input type="hidden" name="scheduleType" value="${scheduleType}">${schedule.map((slot,index) => `<fieldset class="card flat"><legend class="badge primary">${esc(slot.id)}</legend><div class="form-grid two"><div class="field"><label for="title-${index}">Title</label><input id="title-${index}" name="title-${index}" required value="${esc(slot.title)}"></div><div class="field"><label for="subject-${index}">Subject</label><select id="subject-${index}" name="subject-${index}"><option value="" ${!slot.subject ? "selected" : ""}>None / break</option>${[...SUBJECTS,"Revision","Mock"].map((subject) => `<option ${slot.subject === subject ? "selected" : ""}>${esc(subject)}</option>`).join("")}</select></div><div class="field"><label for="start-${index}">Start</label><input id="start-${index}" type="time" name="start-${index}" required value="${esc(slot.start)}"></div><div class="field"><label for="end-${index}">End</label><input id="end-${index}" type="time" name="end-${index}" required value="${esc(slot.end)}"></div><div class="field"><label for="kind-${index}">Type</label><select id="kind-${index}" name="kind-${index}">${["study","break","rest","mock"].map((kind) => `<option ${slot.kind === kind ? "selected" : ""}>${kind}</option>`).join("")}</select></div></div></fieldset>`).join("")}<button class="button primary" type="submit">Save ${scheduleType} schedule</button></form></section><section class="card mt-2"><h2>Notification Times & Strict Text</h2><form data-form="save-notifications"><div class="form-grid two">${Object.entries(state.settings.notificationTimes).map(([key,time]) => `<div class="field"><label for="notify-time-${key}">${esc(key)} time</label><input id="notify-time-${key}" name="time-${key}" type="time" value="${esc(time)}" required></div><div class="field"><label for="notify-text-${key}">${esc(key)} message</label><textarea id="notify-text-${key}" name="text-${key}" required>${esc(state.settings.notificationTemplates[key])}</textarea></div>`).join("")}</div><button class="button primary" type="submit">Save reminders</button><button class="button secondary" type="button" data-action="enable-notifications">Request notification permission</button><button class="button ghost" type="button" data-action="export-ics">Export .ics fallback</button></form></section><section class="card mt-2"><h2>Distraction Lockdown Checklist</h2><form data-form="save-lockdown"><div class="check-list">${[["android","Android Digital Wellbeing Focus Mode + App Timers configured"],["ios","iOS Focus + Screen Time App Limits/Downtime configured"],["desktop","Desktop OS Focus + browser blocker configured"],["phoneAway","Phone-away routine practised; restriction directive understood"]].map(([key,label]) => `<label class="check"><input type="checkbox" name="${key}" ${state.lockdown[key] ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div><button class="button primary mt-2" type="submit">Save lockdown checklist</button></form></section><section class="card mt-2"><h2>Backup & Reset</h2><div class="button-row"><button class="button primary" type="button" data-action="export-json">Export JSON</button><button class="button" type="button" data-action="import-json">Import JSON</button><button class="button danger" type="button" data-action="reset-request">Reset</button></div>${ui.confirmReset ? `<div class="notice danger mt-2">Reset requested. Confirm from Profile → Danger Zone, or <button class="link-button" type="button" data-action="reset-cancel">cancel here</button>.</div>` : ""}</section>`;
+    const scheduleType = ui.scheduleDayType, schedule = state.settings.schedules[scheduleType], reExam = state.profile.reExam;
+    return `<div class="section-head"><div><span class="eyebrow">Settings</span><h1>Edit the system. Keep the discipline.</h1><p>Schedule changes apply only when you save them here; the auto-planner never alters times.</p></div><button class="button ghost" type="button" data-action="nav" data-route="profile">Back to Profile</button></div><section class="card accent"><span class="eyebrow">Exams, Recovery & Planning Behaviour</span><h2>Two countdowns. One editable recovery plan.</h2><p>Defaults announced for this plan: re-exams <strong>15 January 2027</strong>, final boards <strong>17 February 2027</strong>. Change either date here or in Profile. These are planning dates, not a verified CBSE date-sheet announcement.</p><form data-form="save-recovery"><div class="form-grid two"><div class="field"><label for="recoveryStart">Planning start date</label><input id="recoveryStart" name="startDate" type="date" required value="${esc(state.profile.startDate)}"></div><div class="field"><label for="recoveryFinal">Final board exam start date</label><input id="recoveryFinal" name="examDate" type="date" required value="${esc(state.profile.examDate)}"></div><div class="field"><label for="reExamDate">January re-exam date</label><input id="reExamDate" name="reExamDate" type="date" required value="${esc(reExam.date)}"></div><div class="field"><label for="reExamLabel">Re-exam label</label><input id="reExamLabel" name="reExamLabel" maxlength="100" required value="${esc(reExam.label)}"></div><div class="field"><label for="plannerMode">Planning algorithm</label><select id="plannerMode" name="plannerMode"><option value="priority" ${state.settings.plannerMode === "priority" ? "selected" : ""}>Strict custom priority + required prerequisites</option><option value="weighted" ${state.settings.plannerMode === "weighted" ? "selected" : ""}>Original tier / weighted planner · weak chapters 1.5×</option></select></div><div class="field"><label for="prerequisiteStage">Required prerequisite unlock stage</label><select id="prerequisiteStage" name="prerequisiteStage"><option value="theory" ${state.settings.prerequisiteStage === "theory" ? "selected" : ""}>Theory complete</option><option value="ncert" ${state.settings.prerequisiteStage === "ncert" ? "selected" : ""}>Theory + NCERT complete</option><option value="pyqs" ${state.settings.prerequisiteStage === "pyqs" ? "selected" : ""}>Theory + NCERT + PYQs complete</option></select></div></div><fieldset class="mt-2"><legend>Re-exam subjects · default PCM</legend><div class="check-list">${SUBJECTS.map((subject) => `<label class="check"><input type="checkbox" name="reExamSubject" value="${esc(subject)}" ${(reExam.subjects || []).includes(subject) ? "checked" : ""}><span>${esc(subject)}</span></label>`).join("")}</div></fieldset><div class="switch-row"><label for="reExamEnabled">Enable January recovery mode<small>Adds its independent countdown and subject-priority behaviour.</small></label><input id="reExamEnabled" name="reExamEnabled" type="checkbox" ${reExam.enabled ? "checked" : ""}></div><div class="switch-row"><label for="pauseNonReExam">Pause new non-re-exam chapters until the re-exam date<small>Off lets every enabled subject continue. Existing progress is never deleted.</small></label><input id="pauseNonReExam" name="pauseNonReExam" type="checkbox" ${state.settings.pauseNonReExam ? "checked" : ""}></div><h3 class="mt-2">Subject order during recovery</h3><div class="form-grid three">${SUBJECTS.map((subject) => `<div class="field"><label for="subjectPriority-${esc(subject)}">${esc(subject)}</label><input id="subjectPriority-${esc(subject)}" name="subjectPriority-${esc(subject)}" type="number" min="1" max="999" required value="${state.settings.subjectPriority[subject] || 999}"></div>`).join("")}</div><p class="small">Strict mode uses these subject numbers for Revision slots and your per-chapter numbers below. Required prerequisites can move a dependency ahead of a higher-priority dependent chapter; cycles are rejected.</p><div class="button-row"><button class="button primary" type="submit">Save exams & planning behaviour</button><button class="button secondary" type="button" data-action="rebuild-plan">Apply to Today’s Unfinished Tasks</button></div></form></section>${priorityEditorHTML()}<div class="grid two"><section class="card"><h2>Profile & Day Boundaries</h2><form data-form="save-profile"><div class="field"><label for="settingsName">Name</label><input id="settingsName" name="name" required maxlength="80" value="${esc(state.profile.name)}"></div><div class="field"><label for="settingsExam">Board exam start date</label><input id="settingsExam" name="examDate" type="date" required value="${esc(state.profile.examDate)}"></div><div class="form-grid two"><div class="field"><label for="settingsWake">Wake time</label><input id="settingsWake" name="wake" type="time" required value="${esc(state.settings.wake)}"></div><div class="field"><label for="settingsSleep">Sleep time</label><input id="settingsSleep" name="sleep" type="time" required value="${esc(state.settings.sleep)}"></div></div><button class="button primary" type="submit">Save profile</button></form></section><section class="card"><h2>Appearance & Behaviour</h2><form data-form="save-preferences"><div class="form-grid two"><div class="field"><label for="settingsTheme">Theme</label><select id="settingsTheme" name="theme"><option value="dark" ${state.settings.theme === "dark" ? "selected" : ""}>Dark (default)</option><option value="light" ${state.settings.theme === "light" ? "selected" : ""}>Light</option></select></div><div class="field"><label for="settingsFont">Font size · 85–125%</label><input id="settingsFont" name="fontSize" type="number" min="85" max="125" step="5" value="${state.settings.fontSize}" required></div></div><div class="switch-row"><label for="settingPomodoro">50/10 Pomodoro in slots ≥60 min<small>Focus and break phases stay inside the original slot.</small></label><input id="settingPomodoro" name="pomodoro" type="checkbox" ${state.settings.pomodoro ? "checked" : ""}></div><div class="switch-row"><label for="settingSunday">Sunday lighter mock + review template<small>Editable below; weekday times remain independent.</small></label><input id="settingSunday" name="sundayLight" type="checkbox" ${state.settings.sundayLight ? "checked" : ""}></div><div class="switch-row"><label for="settingRestriction">Require restriction tick before START<small>Default ON for daily accountability.</small></label><input id="settingRestriction" name="focusCheckRequired" type="checkbox" ${state.settings.focusCheckRequired ? "checked" : ""}></div><div class="switch-row"><label for="settingEarlyAudit">Allow early Night Audit<small>Off by default; useful for testing before 20:00.</small></label><input id="settingEarlyAudit" name="allowEarlyAudit" type="checkbox" ${state.settings.allowEarlyAudit ? "checked" : ""}></div><div class="field mt-2"><label for="weeklyMockDay">Weekly mock day</label><select id="weeklyMockDay" name="weeklyMockDay">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((day,index) => `<option value="${index}" ${Number(state.settings.weeklyMockDay) === index ? "selected" : ""}>${day}</option>`).join("")}</select></div><button class="button primary" type="submit">Save preferences</button></form></section></div><section class="card mt-2"><h2>Daily Numeric Targets</h2><form data-form="save-targets" class="form-grid three">${[["physicsNumericals","Physics numericals"],["derivations","Derivations from memory"],["mathsPYQs","Maths PYQs"],["writing","Timed English pieces"],["peFlowcharts","PE flowcharts"]].map(([key,label]) => `<div class="field"><label for="target-${key}">${label}</label><input id="target-${key}" name="${key}" type="number" min="1" max="500" value="${state.settings.targets[key]}" required></div>`).join("")}<div><button class="button primary" type="submit">Save targets</button></div></form></section><section class="card mt-2"><h2>Subjects & Planning Weight</h2><form data-form="save-subjects"><div class="table-wrap"><table><thead><tr><th>Subject</th><th>Active in planner</th><th>Weight · 0.2–3</th><th>Blueprint marks</th></tr></thead><tbody>${SUBJECTS.map((subject) => `<tr><td>${esc(subject)}</td><td><input type="checkbox" name="active-${esc(subject)}" ${state.settings.activeSubjects[subject] ? "checked" : ""} aria-label="Active ${esc(subject)}"></td><td><input type="number" name="weight-${esc(subject)}" min="0.2" max="3" step="0.1" value="${state.settings.subjectWeights[subject]}" aria-label="Weight for ${esc(subject)}"></td><td>${DATA.subjects[subject].maxMarks}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">Inactive subjects receive no new chapter or Revision assignments; their history and existing schedule cards remain until you edit the schedule below. Weak-chapter weighting remains exactly 1.5× within a subject.</p><button class="button primary mt-2" type="submit">Save subjects</button></form></section><section class="card mt-2"><div class="card-head"><div><h2>Schedule Editor</h2><p>Existing days’ generated tasks are not rewritten. New plan generation uses the saved template.</p></div><select id="scheduleDayType" data-change="schedule-day-type" aria-label="Schedule template"><option value="weekday" ${scheduleType === "weekday" ? "selected" : ""}>Weekday · Mon–Sat</option><option value="sunday" ${scheduleType === "sunday" ? "selected" : ""}>Sunday</option></select></div><form data-form="save-schedule"><input type="hidden" name="scheduleType" value="${scheduleType}">${schedule.map((slot,index) => `<fieldset class="card flat"><legend class="badge primary">${esc(slot.id)}</legend><div class="form-grid two"><div class="field"><label for="title-${index}">Title</label><input id="title-${index}" name="title-${index}" required value="${esc(slot.title)}"></div><div class="field"><label for="subject-${index}">Subject</label><select id="subject-${index}" name="subject-${index}"><option value="" ${!slot.subject ? "selected" : ""}>None / break</option>${[...SUBJECTS,"Revision","Mock"].map((subject) => `<option ${slot.subject === subject ? "selected" : ""}>${esc(subject)}</option>`).join("")}</select></div><div class="field"><label for="start-${index}">Start</label><input id="start-${index}" type="time" name="start-${index}" required value="${esc(slot.start)}"></div><div class="field"><label for="end-${index}">End</label><input id="end-${index}" type="time" name="end-${index}" required value="${esc(slot.end)}"></div><div class="field"><label for="kind-${index}">Type</label><select id="kind-${index}" name="kind-${index}">${["study","break","rest","mock"].map((kind) => `<option ${slot.kind === kind ? "selected" : ""}>${kind}</option>`).join("")}</select></div></div></fieldset>`).join("")}<button class="button primary" type="submit">Save ${scheduleType} schedule</button></form></section><section class="card mt-2"><h2>Notification Times & Strict Text</h2><form data-form="save-notifications"><div class="form-grid two">${Object.entries(state.settings.notificationTimes).map(([key,time]) => `<div class="field"><label for="notify-time-${key}">${esc(key)} time</label><input id="notify-time-${key}" name="time-${key}" type="time" value="${esc(time)}" required></div><div class="field"><label for="notify-text-${key}">${esc(key)} message</label><textarea id="notify-text-${key}" name="text-${key}" required>${esc(state.settings.notificationTemplates[key])}</textarea></div>`).join("")}</div><button class="button primary" type="submit">Save reminders</button><button class="button secondary" type="button" data-action="enable-notifications">Request notification permission</button><button class="button ghost" type="button" data-action="export-ics">Export .ics fallback</button></form></section><section class="card mt-2"><h2>Distraction Lockdown Checklist</h2><form data-form="save-lockdown"><div class="check-list">${[["android","Android Digital Wellbeing Focus Mode + App Timers configured"],["ios","iOS Focus + Screen Time App Limits/Downtime configured"],["desktop","Desktop OS Focus + browser blocker configured"],["phoneAway","Phone-away routine practised; restriction directive understood"]].map(([key,label]) => `<label class="check"><input type="checkbox" name="${key}" ${state.lockdown[key] ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div><button class="button primary mt-2" type="submit">Save lockdown checklist</button></form></section><section class="card mt-2"><h2>Backup & Reset</h2><div class="button-row"><button class="button primary" type="button" data-action="export-json">Export JSON</button><button class="button" type="button" data-action="import-json">Import JSON</button><button class="button danger" type="button" data-action="reset-request">Reset</button></div>${ui.confirmReset ? `<div class="notice danger mt-2">Reset requested. Confirm from Profile → Danger Zone, or <button class="link-button" type="button" data-action="reset-cancel">cancel here</button>.</div>` : ""}</section>`;
   }
 
   function renderOnboarding() {
     const pcm = DATA.chapters.filter((chapter) => ["Physics","Chemistry","Mathematics"].includes(chapter.subject));
-    return `<div class="onboarding"><section class="onboarding-hero"><span class="eyebrow">First Launch · Private Setup</span><h1>Build your BoardTopper OS.</h1><p>One student. Five subjects. One fixed routine. This takes a few minutes now and removes guesswork every day. All answers stay in localStorage on this device.</p><div class="badge-list"><span class="badge success">Offline-first</span><span class="badge success">No login</span><span class="badge success">No ads</span><span class="badge success">JSON backup</span></div></section><form data-form="onboarding"><section class="onboarding-section"><span class="eyebrow">01 · Identity & Exam</span><h2>When does the mission end?</h2><div class="form-grid two"><div class="field"><label for="onboardName">Your name</label><input id="onboardName" name="name" required maxlength="80" autocomplete="name" value="${esc(state.profile.name)}" placeholder="Student’s first name"></div><div class="field"><label for="onboardExam">Board exam start date</label><input id="onboardExam" name="examDate" type="date" required value="${esc(state.profile.examDate)}"><small>Editable later. The countdown stays visible in the header.</small></div><div class="field"><label for="onboardWake">Wake time</label><input id="onboardWake" name="wake" type="time" required value="${esc(state.settings.wake)}"></div><div class="field"><label for="onboardSleep">Sleep time</label><input id="onboardSleep" name="sleep" type="time" required value="${esc(state.settings.sleep)}"></div></div></section><section class="onboarding-section"><span class="eyebrow">02 · Chapter-Status Matrix</span><h2>Mark reality, not intention.</h2><p>For every Physics, Chemistry and Maths chapter, choose one current status. “PYQs done” means Theory + NCERT + PYQs are complete. You can independently tick Revision 1, Revision 2 and Mock-tested later in Progress.</p><div class="table-wrap"><table class="matrix"><thead><tr><th>Chapter</th>${DATA.onboardingStatuses.map((status) => `<th>${esc(status)}</th>`).join("")}</tr></thead><tbody>${pcm.map((chapter) => { const current = statusFromChapter(chapter.id), selected = ["Revised ×2","Mock-tested"].includes(current) ? "Revised" : current; return `<tr><td class="chapter-row-title"><strong>${esc(chapter.name)}</strong><small>${esc(chapter.subject)} · Tier ${chapter.tier} · ${chapter.marks} marks</small></td>${DATA.onboardingStatuses.map((status) => `<td><input type="radio" name="status-${esc(chapter.id)}" value="${esc(status)}" ${selected === status ? "checked" : ""} aria-label="${esc(status)} for ${esc(chapter.name)}"></td>`).join("")}</tr>`; }).join("")}</tbody></table></div></section><section class="onboarding-section"><span class="eyebrow">03 · Weak Chapters</span><h2>Where do you lose marks repeatedly?</h2><p>Select any weak chapters across all five subjects. Each receives exactly 1.5× selection frequency within its subject; Tier 1 still comes before Tier 2.</p><div class="weak-grid">${DATA.chapters.map((chapter) => `<label class="check"><input type="checkbox" name="weak" value="${esc(chapter.id)}" ${state.chapters[chapter.id].weak ? "checked" : ""}><span><strong>${esc(chapter.name)}</strong><br><small>${esc(chapter.subject)} · Tier ${chapter.tier}</small></span></label>`).join("")}</div></section><section class="onboarding-section"><span class="eyebrow">04 · Fixed Daily Schedule</span><h2>Protection for sleep and breaks is part of the plan.</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Default block</th></tr></thead><tbody>${DATA.schedule.map((slot) => `<tr><td class="nowrap">${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(slot.title)}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">These times are never auto-altered by the planner. Weekday and Sunday templates can be edited later only in Settings. Sunday defaults to a lighter mock + weekly-review template.</p></section><section class="onboarding-section"><span class="eyebrow">05 · Guided Distraction Lockdown</span><h2>Set up the OS barrier before Day 1.</h2><ol class="lockdown-list"><li><strong>Android:</strong> Settings → Digital Wellbeing → Focus mode; schedule every study slot and add App Timers.</li><li><strong>iOS:</strong> Settings → Focus + Screen Time → App Limits and Downtime; allow only essential apps.</li><li><strong>Desktop:</strong> turn on OS Focus and a local browser blocker; close messaging clients and log out of distracting accounts.</li><li><strong>Physical barrier:</strong> phone in another room before every START. A web app cannot block Instagram, WhatsApp, games or Netflix itself.</li></ol><div class="directive mt-2"><strong>NON-NEGOTIABLE DIRECTIVE</strong><p>Block Instagram, YouTube/Shorts, WhatsApp, Snapchat, games and Netflix during ALL slots. Allow only Calculator, the NCERT PDF app and BoardTopper OS.</p></div><div class="check-list mt-2">${[["android","I configured Android Focus Mode / App Timers (or will use another device)"],["ios","I configured iOS Focus + Screen Time (or will use another device)"],["desktop","I configured desktop Focus / browser blocking"],["phoneAway","I understand the phone-away rule and per-slot restriction tick"]].map(([key,label]) => `<label class="check"><input type="checkbox" name="lockdown-${key}" ${state.lockdown[key] ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div><p class="small mt-2">You can save before every item is perfect, then finish the guided checklist in Plan → Focus Lockdown. The app will not pretend that a checkbox blocks an app.</p></section><div class="onboarding-actions"><button class="button primary large" type="submit" style="width:100%">Lock in my BoardTopper OS →</button><p class="small" style="text-align:center;margin:.5rem 0 0">You can export a JSON backup immediately after setup.</p></div></form></div>`;
+    return `<div class="onboarding"><section class="onboarding-hero"><span class="eyebrow">First Launch · Private Setup</span><h1>Build your BoardTopper OS.</h1><p>One student. Five subjects. One fixed routine. This takes a few minutes now and removes guesswork every day. All answers stay in localStorage on this device.</p><div class="badge-list"><span class="badge success">Offline-first</span><span class="badge success">No login</span><span class="badge success">No ads</span><span class="badge success">JSON backup</span></div></section><form data-form="onboarding"><section class="onboarding-section"><span class="eyebrow">01 · Identity & Exam</span><h2>When does the mission end?</h2><div class="form-grid two"><div class="field"><label for="onboardName">Your name</label><input id="onboardName" name="name" required maxlength="80" autocomplete="name" value="${esc(state.profile.name)}" placeholder="Student’s first name"></div><div class="field"><label for="onboardExam">Board exam start date</label><input id="onboardExam" name="examDate" type="date" required value="${esc(state.profile.examDate)}"><small>Editable later. The countdown stays visible in the header.</small></div><div class="field"><label for="onboardWake">Wake time</label><input id="onboardWake" name="wake" type="time" required value="${esc(state.settings.wake)}"></div><div class="field"><label for="onboardSleep">Sleep time</label><input id="onboardSleep" name="sleep" type="time" required value="${esc(state.settings.sleep)}"></div></div></section><section class="onboarding-section"><span class="eyebrow">02 · Chapter-Status Matrix</span><h2>Mark reality, not intention.</h2><p>For every Physics, Chemistry and Maths chapter, choose one current status. “PYQs done” means Theory + NCERT + PYQs are complete. You can independently tick Revision 1, Revision 2 and Mock-tested later in Progress.</p><div class="table-wrap"><table class="matrix"><thead><tr><th>Chapter</th>${DATA.onboardingStatuses.map((status) => `<th>${esc(status)}</th>`).join("")}</tr></thead><tbody>${pcm.map((chapter) => { const current = statusFromChapter(chapter.id), selected = ["Revised ×2","Mock-tested"].includes(current) ? "Revised" : current; return `<tr><td class="chapter-row-title"><strong>${esc(chapter.name)}</strong><small>${esc(chapter.subject)} · Tier ${chapter.tier} · ${chapter.marks} marks</small></td>${DATA.onboardingStatuses.map((status) => `<td><input type="radio" name="status-${esc(chapter.id)}" value="${esc(status)}" ${selected === status ? "checked" : ""} aria-label="${esc(status)} for ${esc(chapter.name)}"></td>`).join("")}</tr>`; }).join("")}</tbody></table></div></section><section class="onboarding-section"><span class="eyebrow">03 · Weak Chapters</span><h2>Where do you lose marks repeatedly?</h2><p>Select any weak chapters across all five subjects. They receive exactly 1.5× selection frequency only in the original weighted mode. The default strict mode follows your editable chapter priorities and required prerequisites; you can change either in Settings.</p><div class="weak-grid">${DATA.chapters.map((chapter) => `<label class="check"><input type="checkbox" name="weak" value="${esc(chapter.id)}" ${state.chapters[chapter.id].weak ? "checked" : ""}><span><strong>${esc(chapter.name)}</strong><br><small>${esc(chapter.subject)} · Tier ${chapter.tier}</small></span></label>`).join("")}</div></section><section class="onboarding-section"><span class="eyebrow">04 · Fixed Daily Schedule</span><h2>Protection for sleep and breaks is part of the plan.</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Default block</th></tr></thead><tbody>${DATA.schedule.map((slot) => `<tr><td class="nowrap">${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(slot.title)}</td></tr>`).join("")}</tbody></table></div><p class="small mt-2">These times are never auto-altered by the planner. Weekday and Sunday templates can be edited later only in Settings. Sunday defaults to a lighter mock + weekly-review template.</p></section><section class="onboarding-section"><span class="eyebrow">05 · Guided Distraction Lockdown</span><h2>Set up the OS barrier before Day 1.</h2><ol class="lockdown-list"><li><strong>Android:</strong> Settings → Digital Wellbeing → Focus mode; schedule every study slot and add App Timers.</li><li><strong>iOS:</strong> Settings → Focus + Screen Time → App Limits and Downtime; allow only essential apps.</li><li><strong>Desktop:</strong> turn on OS Focus and a local browser blocker; close messaging clients and log out of distracting accounts.</li><li><strong>Physical barrier:</strong> phone in another room before every START. A web app cannot block Instagram, WhatsApp, games or Netflix itself.</li></ol><div class="directive mt-2"><strong>NON-NEGOTIABLE DIRECTIVE</strong><p>Block Instagram, YouTube/Shorts, WhatsApp, Snapchat, games and Netflix during ALL slots. Allow only Calculator, the NCERT PDF app and BoardTopper OS.</p></div><div class="check-list mt-2">${[["android","I configured Android Focus Mode / App Timers (or will use another device)"],["ios","I configured iOS Focus + Screen Time (or will use another device)"],["desktop","I configured desktop Focus / browser blocking"],["phoneAway","I understand the phone-away rule and per-slot restriction tick"]].map(([key,label]) => `<label class="check"><input type="checkbox" name="lockdown-${key}" ${state.lockdown[key] ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div><p class="small mt-2">You can save before every item is perfect, then finish the guided checklist in Plan → Focus Lockdown. The app will not pretend that a checkbox blocks an app.</p></section><div class="onboarding-actions"><button class="button primary large" type="submit" style="width:100%">Lock in my BoardTopper OS →</button><p class="small" style="text-align:center;margin:.5rem 0 0">You can export a JSON backup immediately after setup.</p></div></form></div>`;
   }
 
   function auditQuestions(key) {
@@ -717,7 +956,7 @@
     const banner = document.getElementById("recoveryBanner"), yesterday = addDays(localDateKey(),-1);
     const show = state.onboarded && !snapshotMode && !isActiveDay(yesterday) && !ensureDaily(localDateKey(),false).closed;
     banner.hidden = !show;
-    if (show) banner.innerHTML = `<strong>Never miss twice:</strong> yesterday has no logged focused session. Recovery today = clear the 3 oldest backlog tasks, then complete the next Tier 1 chapter. Keep meals, breaks and sleep intact. <button class="link-button" type="button" data-action="nav" data-route="plan">Open recovery plan</button>`;
+    if (show) banner.innerHTML = `<strong>Never miss twice:</strong> yesterday has no logged focused session. Recovery today = clear the 3 oldest backlog tasks, then complete the next ${state.settings.plannerMode === "priority" ? "custom-priority" : "Tier 1"} chapter. Keep meals, breaks and sleep intact. <button class="link-button" type="button" data-action="nav" data-route="plan">Open recovery plan</button>`;
   }
   function updateGlobalTimer() {
     const timer = state.timer, show = timer && timer.running && !timer.completed && !snapshotMode && focusScreen.hidden;
@@ -774,8 +1013,8 @@
     if (!state.settings.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
     try {
       const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
-      if (registration) await registration.showNotification(title,{body,icon:"icons/icon-192.png",tag:`boardtopper-${Date.now()}`,renotify:false});
-      else new Notification(title,{body,icon:"icons/icon-192.png"});
+      if (registration) await registration.showNotification(title,{body,icon:"icon-192.png",tag:`boardtopper-${Date.now()}`,renotify:false});
+      else new Notification(title,{body,icon:"icon-192.png"});
     } catch (error) { console.warn("Notification failed",error); }
   }
   function logTimerSession(timer, completed, reason = "") {
@@ -942,6 +1181,12 @@
       else if (action === "progress-tab") { progressTab = button.dataset.tab; render(); }
       else if (action === "analytics-range") { ui.analyticsRange = button.dataset.range; render(); }
       else if (action === "open-subject") { ui.chapterSubject = button.dataset.subject; progressTab = "chapters"; route = "progress"; render(); }
+      else if (action === "open-priorities") { ui.prioritySubject = button.dataset.subject; ui.openPriorityChapter = null; route = "settings"; render(); document.getElementById("priority-editor")?.scrollIntoView({block:"start"}); }
+      else if (action === "inspect-priority") { ui.openPriorityChapter = ui.openPriorityChapter === button.dataset.chapter ? null : button.dataset.chapter; render(); }
+      else if (action === "rebuild-plan") {
+        const before = ensureDaily(localDateKey(),false).tasks, preserved = before.filter((task) => task.done || task.custom || task.backlog || task.mistakeId).length;
+        rebuildDailyPlan(localDateKey()); render(); toast(`Today’s unfinished generated tasks were rebuilt. ${preserved} completed/custom/backlog/mistake items were preserved.`);
+      }
       else if (action === "target") { const daily = ensureDaily(localDateKey()), target = daily.targets[button.dataset.key]; if (target) { target.current = clamp(Number(target.current) + Number(button.dataset.delta),0,9999); save(); render(); } }
       else if (action === "move-task") { const tasks = ensureDaily(localDateKey()).tasks,index = tasks.findIndex((task) => task.id === button.dataset.id),next = index + Number(button.dataset.dir); if (index >= 0 && next >= 0 && next < tasks.length) { [tasks[index],tasks[next]] = [tasks[next],tasks[index]]; save(); render(); } }
       else if (action === "delete-task") { const daily = ensureDaily(localDateKey()),task = daily.tasks.find((item) => item.id === button.dataset.id); if (task && (task.custom || task.backlog)) { daily.tasks = daily.tasks.filter((item) => item.id !== task.id); save(); render(); } }
@@ -1022,6 +1267,7 @@
       else if (type === "mistake-subject") { ui.mistakeSubject = element.value; render(); }
       else if (type === "mock-subject") { ui.mockSubject = element.value; render(); }
       else if (type === "schedule-day-type") { ui.scheduleDayType = element.value; render(); }
+      else if (type === "priority-subject") { ui.prioritySubject = SUBJECTS.includes(element.value) ? element.value : "Physics"; ui.openPriorityChapter = null; render(); document.getElementById("priority-editor")?.scrollIntoView({block:"start"}); }
       else if (type === "literature") { const key = `${element.dataset.book}|${element.dataset.title}`; state.literature[key] = state.literature[key] || {}; state.literature[key][element.dataset.field] = element.checked; save(); render(); }
       else if (type === "pe-flowchart") {
         const chapterId = element.dataset.chapter,index = element.dataset.index; state.peFlowcharts[chapterId] = state.peFlowcharts[chapterId] || {};
@@ -1100,6 +1346,45 @@
         const result = calculateDayScore(key,answers); daily.audit = {answers,...result,closedAt:new Date().toISOString()}; daily.closed = true; daily.winddownDismissed = true; daily.auditDraft = null; state.profile.xp = Number(state.profile.xp || 0) + Math.round(result.score / 10); save(); ui.showAuditAnswers = false; render(); window.scrollTo(0,0); toast(`Day closed with ${result.score}/100. Hard rest now.`);
       }
       else if (type === "log-distraction") { logManualDistraction(value("note")); }
+      else if (type === "save-recovery") {
+        const startDate = value("startDate"),examDate = value("examDate"),reExamDate = value("reExamDate"),label = value("reExamLabel"),enabled = data.get("reExamEnabled") === "on";
+        const subjects = [...new Set(data.getAll("reExamSubject").filter((subject) => SUBJECTS.includes(subject)))];
+        if (![startDate,examDate,reExamDate].every(validDateKey)) { toast("Enter valid planning, re-exam and final-board dates.","error"); return; }
+        if (dayDiff(examDate,startDate) < 0) { toast("The final-board date cannot be before the planning start date.","error"); return; }
+        if (!label) { toast("Add a short re-exam label.","error"); return; }
+        if (enabled && !subjects.length) { toast("Select at least one re-exam subject, or disable recovery mode.","error"); return; }
+        const priorities = {};
+        for (const subject of SUBJECTS) {
+          const priority = Number(value(`subjectPriority-${subject}`));
+          if (!Number.isInteger(priority) || priority < 1 || priority > 999) { toast(`Enter a whole-number subject priority from 1 to 999 for ${subject}.`,"error"); return; }
+          priorities[subject] = priority;
+        }
+        state.profile.startDate = startDate; state.profile.examDate = examDate;
+        state.profile.reExam = {...state.profile.reExam,enabled,date:reExamDate,label,subjects};
+        state.settings.plannerMode = value("plannerMode") === "weighted" ? "weighted" : "priority";
+        state.settings.prerequisiteStage = ["theory","ncert","pyqs"].includes(value("prerequisiteStage")) ? value("prerequisiteStage") : "pyqs";
+        state.settings.pauseNonReExam = data.get("pauseNonReExam") === "on";
+        state.settings.subjectPriority = priorities;
+        save(); render(); toast("Exams, recovery subjects and planning behaviour saved. Use Apply to Today to rebuild unfinished generated tasks.");
+      }
+      else if (type === "save-chapter-meta") {
+        const subject = value("subject");
+        if (!SUBJECTS.includes(subject)) { toast("Unknown subject; no changes were saved.","error"); return; }
+        const candidate = normalizeChapterMeta(state.chapterMeta);
+        for (const chapter of subjectChapters(subject)) {
+          const priority = Number(value(`priority-${chapter.id}`));
+          if (!Number.isInteger(priority) || priority < 1 || priority > 999) { toast(`Enter a whole-number priority from 1 to 999 for ${chapter.name}.`,"error"); return; }
+          const prerequisites = [...new Set(data.getAll(`required-${chapter.id}`))],recommended = [...new Set(data.getAll(`recommended-${chapter.id}`))];
+          for (const dependency of [...prerequisites,...recommended]) {
+            if (!getChapter(dependency)) { toast(`Unknown prerequisite ID ${dependency}; no changes were saved.`,"error"); return; }
+            if (dependency === chapter.id) { toast(`${chapter.name} cannot depend on itself.`,"error"); return; }
+          }
+          candidate[chapter.id] = {priority,prerequisites,recommended:recommended.filter((id) => !prerequisites.includes(id))};
+        }
+        const problems = chapterMetaProblems(candidate);
+        if (problems.length) { toast(`No changes saved. ${problems.slice(0,3).join(" ")}`,"error"); return; }
+        state.chapterMeta = candidate; save(); render(); toast(`${subject} order and prerequisite rules saved. Use Apply to Today to rebuild unfinished generated tasks.`);
+      }
       else if (type === "save-profile") { state.profile.name = value("name"); state.profile.examDate = value("examDate"); state.settings.wake = value("wake"); state.settings.sleep = value("sleep"); save(); render(); toast("Profile and day boundaries saved."); }
       else if (type === "save-preferences") {
         state.settings.theme = value("theme") === "light" ? "light" : "dark"; state.settings.fontSize = clamp(Number(value("fontSize")) || 100,85,125); state.settings.pomodoro = data.get("pomodoro") === "on"; state.settings.sundayLight = data.get("sundayLight") === "on"; state.settings.focusCheckRequired = data.get("focusCheckRequired") === "on"; state.settings.allowEarlyAudit = data.get("allowEarlyAudit") === "on"; state.settings.weeklyMockDay = Number(value("weeklyMockDay")); save(); applyPreferences(); render(); toast("Preferences saved.");
@@ -1164,8 +1449,10 @@
     if (file.size > 15 * 1024 * 1024) { toast("Backup is too large for this offline app (15 MB maximum).","error"); return; }
     try {
       const candidate = JSON.parse(await file.text()); if (!candidate || candidate.version !== 1 || !candidate.profile || !candidate.chapters) throw new Error("Invalid backup");
+      const metaProblems = chapterMetaProblems(candidate.chapterMeta);
+      if (metaProblems.length) throw new Error(`Chapter metadata: ${metaProblems.slice(0,4).join(" ")}`);
       state = normalizeState(candidate); state.onboarded = Boolean(candidate.onboarded); activeDate = localDateKey(); route = state.onboarded ? "today" : "onboarding"; save(); applyPreferences(); render(); toast("Backup imported and validated. Review your chapter matrix and settings.");
-    } catch (error) { console.error(error); toast("Import failed: this is not a valid BoardTopper OS version-1 JSON backup.","error"); }
+    } catch (error) { console.warn("Import rejected; previous local data was preserved.",error); toast(`Import failed: ${error.message || "this is not a valid BoardTopper OS version-1 JSON backup."} Your previous local data was not replaced.`,"error"); }
   }
   async function openSharedSnapshot() {
     if (!location.hash.startsWith("#snapshot=")) { if (snapshotMode) { snapshotMode = false; currentSnapshot = null; render(); } return; }
